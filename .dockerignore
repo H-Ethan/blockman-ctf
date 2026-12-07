@@ -1,0 +1,4 @@
+data/*.json
+.env
+tests
+assets-src

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>教師上課速查｜失蹤的明信片</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/style.css">
+<style>body{background:#eee}</style>
+</head>
+<body>
+<main class="sheetdoc">
+  <div class="noprint row" style="justify-content:space-between;margin-bottom:1rem"><a class="btn small" href="/">← 回入口</a><button class="btn small" onclick="print()">🖨 列印</button></div>
+  <h1>《失蹤的明信片》教師上課速查</h1>
+  <p>高職一年級・50 分鐘・30–40 位觀光客・一位導覽員（你）。印一張放講桌。</p>
+
+  <h2>課前 5 分鐘</h2>
+  <ol>
+    <li>教師電腦執行 <code>npm start</code>，看終端機印出的「校內其他裝置請用：http://192.168.x.x:3000」。</li>
+    <li>用<strong>那個網址</strong>（不要用 localhost）開入口頁 → 「建立正式房間」。</li>
+    <li>主持台按「開啟投影畫面」，把那個分頁拖到投影機。投影只讀，學生看不到名單。</li>
+    <li>按「🔑 複製主持連結」存起來：瀏覽器當掉時用它回到主持台（不要給學生）。</li>
+  </ol>
+
+  <h2>節奏與按鈕</h2>
+  <table>
+    <tr><th>時間</th><th>畫面</th><th>你要按</th><th>你要說／做</th></tr>
+    <tr><td>0–4</td><td>集合廣場</td><td>（學生掃 QR 加入）→ ▶ 開始導覽</td><td>念城市螢幕與對講機。讓學生投票「會回覆／先查證／還不確定」，交 FLAG{GO}。投影只出現彙總。</td></tr>
+    <tr><td>4–14</td><td>① 霓虹招牌街</td><td>示範 1→5 步 → 📋 開始實作</td><td>「Binary Code 是用 0 和 1 表示資料……01000001、65 和 A 是三個連續步驟。」導覽 3、實作 5、互助轉場 2。</td></tr>
+    <tr><td>14–25</td><td>② 燈塔郵局</td><td>🚶 帶隊 → 示範 1→4 → 開始實作</td><td>「Morse Code 用短、長訊號……Base64 把資料轉成方便用文字傳輸的形式……」導覽 4、實作 5、轉場 2。</td></tr>
+    <tr><td>25–35</td><td>③ 旋轉招牌店</td><td>🚶 帶隊 → 示範 1→5 → 開始實作</td><td>示範第 3 步停下來問「解密要往哪邊？」。導覽 3、實作 5、轉場 2。</td></tr>
+    <tr><td>35–46</td><td>④ 明信片藝廊</td><td>🚶 帶隊 → 示範 1→3 → 開始實作</td><td>「隱寫術把訊息藏進外表普通的內容裡……」導覽 3、實作 6、轉場 2。</td></tr>
+    <tr><td>46–50</td><td>城市出口</td><td>🚶 帶隊前往城市出口 →（完成後）■ 結束課程</td><td>學生做發文決策、回應開場私訊、領明信片。投影顯示開場投票 vs 出口首次選擇。</td></tr>
+  </table>
+
+  <h2>卡關時（系統不會自動交旗、不會時間到強制開門）</h2>
+  <ul>
+    <li><strong>全班提示</strong>：每按一次開一層提示（共兩層），所有人同時看到。</li>
+    <li><strong>延長</strong>：只改你看到的建議時間。</li>
+    <li><strong>本站名單</strong>：取消勾選＝移出本站分母（確定前會顯示調整後分母）。移出最後一位未完成者，門會立即同步開啟。</li>
+    <li><strong>遲到者</strong>：可加入、可解題，預設下一站才列入；要算進本站就勾選他。</li>
+    <li><strong>斷線</strong>：不會自動移出。學生重新整理或重開網址即可領回原題與進度。</li>
+    <li><strong>設缺席</strong>：之後各站發題時不列入（本站仍用勾選調整）。</li>
+    <li><strong>解完的學生</strong>：叫他打開「🧭 小導遊卡」去幫旁邊同學——卡片只教方法，不給答案。</li>
+    <li>勾「顯示解說（答案）」可看到每位學生自己那題的完整解法，個別指導用。</li>
+  </ul>
+
+  <h2>四站解法一覽（每人題目不同，示範題獨立）</h2>
+  <table>
+    <tr><th>站</th><th>學生要做的事</th><th>範例</th></tr>
+    <tr><td>①</td><td>照任務卡亮燈 → 亮燈位值相加 → ASCII 表找字母</td><td>01000010 → 64+2=66 → B → FLAG{B}</td></tr>
+    <tr><td>②</td><td>聽／看燈塔摩斯 → 查表得信箱字母（＝第一站的字母）→ 打開信箱 → Base64 解碼</td><td>-... → B 箱 → TUFQ → MAP → FLAG{MAP}</td></tr>
+    <tr><td>③</td><td>密文每字往回 3 格（遇 A/B/C 繞到 X/Y/Z）</td><td>CHVW → ZEST → FLAG{ZEST}</td></tr>
+    <tr><td>④</td><td>放大畫框右下角、對比推高（或用文字探索模式）讀出確認碼</td><td>核准公開 V2／確認碼 R7 → FLAG{V2-R7}</td></tr>
+  </table>
+  <p>交旗接受大小寫、前後空白、全形字、只打答案（例如只打 <code>b</code>）。答錯不扣分，每人每站只算一次。</p>
+
+  <h2>出口驗收</h2>
+  <ul>
+    <li>發文：只有「撤下 V1，改發核准的 V2」＋勾選檢查背景與反光才算完成。選裁切 V1 會看到「裁切移除了背景，但核准紀錄對應的是 V2。」</li>
+    <li>私訊：正解是「保留登入驗證碼，從原先知道的官方管道查證」。對方有作品照或知道名字，仍不足以證明身分。</li>
+    <li>結尾三句：編碼改變資料的表示方式／加密以金鑰轉換訊息／隱寫把訊息藏進其他內容。</li>
+    <li>靜思語：「解開訊息，能讓你看見答案。停下來查證，能讓你做對下一步。」</li>
+  </ul>
+
+  <h2>延伸活動（可選）</h2>
+  <p>學生回家可用自己的名字做：名字首字母的二進位、摩斯、凱薩位移 3。全部在遊戲內工具就能完成，不需要外部網站。</p>
+</main>
+</body>
+</html>

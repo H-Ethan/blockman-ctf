@@ -1,0 +1,15 @@
+{
+  "name": "postcard-ctf",
+  "version": "1.0.0",
+  "description": "色塊人城市 CTF《失蹤的明信片》教室多人網頁遊戲",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node tests/acceptance.mjs",
+    "test:ui": "python3 tests/ui_walkthrough.py",
+    "assets": "python3 assets-src/make_images.py"
+  },
+  "engines": { "node": ">=18" },
+  "license": "MIT",
+  "private": true
+}

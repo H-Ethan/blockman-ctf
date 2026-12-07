@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>失蹤的明信片｜投影</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<main class="projector">
+  <canvas id="city" aria-label="色塊人城市全景"></canvas>
+  <header class="proj-top">
+    <div class="station" id="p-station">📍 集合廣場</div>
+    <span class="pill" id="p-phase" style="font-size:1.1rem"></span>
+    <div class="prog" id="p-prog" role="status" aria-live="polite"></div>
+    <span class="conn" id="p-conn"><span class="dot wait"></span></span>
+  </header>
+  <aside class="proj-panel" id="p-panel"></aside>
+</main>
+<script src="/vendor/qrcode.js"></script>
+<script type="module">
+import { $, h, qs, Live } from '/js/common.js';
+import { createCity } from '/js/city.js';
+import { renderDemo } from '/js/demo.js';
+
+const code = (qs.get('room') || '').toUpperCase();
+const city = createCity($('#city'), { mode: 'projector' });
+let base = location.origin, panelKey = '';
+fetch('/api/info').then((r) => r.json()).then((info) => {
+  if (info.publicUrl) base = info.publicUrl;
+  else if (/^(localhost|127\.)/.test(location.hostname) && info.lan.length) base = info.lan[0];
+  panelKey = '';
+}).catch(() => { });
+
+new Live({ code, role: 'projector' }, {
+  onState: render,
+  onPos: (list) => city.setPositions(list, null),
+  onStatus: (st) => { $('#p-conn').innerHTML = `<span class="dot ${st}"></span>`; },
+  onFatal: () => { $('#p-panel').innerHTML = '<div class="card">找不到這個房間。</div>'; }
+});
+
+function render(s) {
+  city.setState(s);
+  $('#p-station').textContent = s.station < 0 || s.station > 3 ? `${s.here.icon} ${s.here.name}` : `${s.here.icon} ${s.here.short}｜${s.here.name}`;
+  $('#p-phase').textContent = s.phaseLabel;
+  const pr = s.progress;
+  if (pr && pr.issued) $('#p-prog').textContent = pr.total ? `${pr.solved}／${pr.total} 位觀光客已交旗` : '待加入觀光客';
+  else if (s.phase === 'exit' || s.phase === 'ended') $('#p-prog').textContent = `${s.exitProgress.done}／${s.exitProgress.total} 位領到明信片`;
+  else $('#p-prog').textContent = `${s.onlineCount} 位觀光客已到`;
+
+  const key = `${s.phase}|${s.station}|${s.demoStep}|${s.phase === 'lobby' || s.phase === 'exit' || s.phase === 'ended' ? JSON.stringify(s.agg) + s.exitProgress.done : ''}|${s.opened.join()}`;
+  if (key === panelKey) return;
+  panelKey = key;
+  const panel = $('#p-panel'); panel.innerHTML = '';
+  requestAnimationFrame(() => city.setInsets(0, 0, panel.childElementCount ? panel.getBoundingClientRect().width + 24 : 0));
+  if (s.phase === 'lobby') {
+    const url = `${base}/?room=${code}`;
+    const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+    panel.append(h('div', { class: 'card stack' },
+      h('div', { class: 'joinbox' }, h('div', { class: 'qr', html: qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) }),
+        h('div', {}, h('div', {}, '掃描或輸入加入碼'), h('div', { class: 'jcode' }, code), h('div', { class: 'mono', style: { fontSize: '.9em', wordBreak: 'break-all' } }, url))),
+      h('div', { class: 'story' }, '📺 「恭喜！你的造型作品獲選登上城市明信片。請把手機收到的登入驗證碼傳給活動小編。」'),
+      h('div', {}, '📻 「預備公開的照片被調換了。核准紀錄留在藝廊，沿途請幫忙找出投遞站、地圖和作品檔案。」'),
+      aggVotes(s.agg)));
+  } else if (s.phase === 'guide') {
+    const box = h('div'); renderDemo(box, s.station, s.demoStep, s.demoSteps);
+    panel.append(h('div', { class: 'card stack' }, h('div', { class: 'story' }, `${s.here.icon} ${s.here.name}：${s.here.goal}`), box));
+  } else if (s.phase === 'task') {
+    panel.append(h('div', { class: 'card stack' }, h('b', {}, `${s.here.short} 實作中`), h('div', {}, s.here.goal),
+      h('div', { class: 'muted' }, '完成的人可以打開「小導遊卡」幫忙同伴：只教方法，不說答案。')));
+  } else if (s.phase === 'opened') {
+    const msg = ['街燈全亮，港口路線出現了！下一站：燈塔郵局', '郵局展開城市地圖，標出了旋轉招牌店！', '藝廊掛上大家找回的作品檔名，每件都有 V1 和 V2。', '藝廊的門開了，原排程的明信片即將發佈……前往城市出口！'][s.station];
+    panel.append(h('div', { class: 'card stack' }, h('div', { style: { fontSize: '1.6em', fontWeight: 900 } }, '🚪 門開了！'), h('div', {}, msg)));
+  } else if (s.phase === 'exit' || s.phase === 'ended') {
+    const a = s.agg;
+    panel.append(h('div', { class: 'card stack' }, h('b', { style: { fontSize: '1.3em' } }, s.phase === 'ended' ? '課程結束・全班成果' : '城市出口'),
+      h('div', {}, `已領明信片：${s.exitProgress.done}／${s.exitProgress.total}`),
+      aggVotes(a),
+      h('div', {}, h('b', {}, '出口首次選擇（發文）'), h('div', { class: 'aggs' }, agg('照排程發 V1', a.exitPostFirst.keep), agg('裁切 V1', a.exitPostFirst.crop), agg('改發 V2', a.exitPostFirst.v2))),
+      h('div', {}, h('b', {}, '出口首次選擇（私訊）'), h('div', { class: 'aggs' }, agg('傳驗證碼', a.exitDmFirst.send), agg('說對名字就傳', a.exitDmFirst.name), agg('官方管道查證', a.exitDmFirst.verify))),
+      h('div', { class: 'story' }, '解開訊息，能讓你看見答案。停下來查證，能讓你做對下一步。')));
+  }
+}
+const agg = (label, v) => h('div', { class: 'agg' }, h('b', {}, v), label);
+function aggVotes(a) {
+  return h('div', {}, h('b', {}, '開場投票（彙總）'), h('div', { class: 'aggs' }, agg('會回覆', a.votes.reply), agg('先查證', a.votes.verify), agg('還不確定', a.votes.unsure)));
+}
+</script>
+</body>
+</html>
