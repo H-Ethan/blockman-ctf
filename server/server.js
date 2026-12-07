@@ -15,7 +15,8 @@ loadEnv(path.join(ROOT, '.env'));
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_FILE = path.resolve(ROOT, process.env.DATA_FILE || 'data/rooms.json');
-const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
+// Render 會自動提供 RENDER_EXTERNAL_URL
+const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
 const ROOM_TTL_H = Number(process.env.ROOM_TTL_HOURS || 24);
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PRIVATE_ASSETS = path.join(ROOT, 'private-assets');
@@ -225,6 +226,8 @@ async function handleApi(req, res, url) {
     });
     return;
   }
+
+  if (parts[1] === 'healthz') return send(res, 200, { ok: true, rooms: rooms.size });
 
   if (parts[1] === 'info' && req.method === 'GET') {
     return send(res, 200, { publicUrl: PUBLIC_URL || null, lan: lanAddresses().map((ip) => `http://${ip}:${PORT}`), port: PORT });

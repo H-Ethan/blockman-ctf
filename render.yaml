@@ -1,0 +1,22 @@
+# Render Blueprint：在 Render 選 New → Blueprint，指向這個儲存庫即可
+services:
+  - type: web
+    name: blockman-ctf
+    runtime: node
+    plan: free            # 免費方案：閒置約 15 分鐘會休眠、重啟會清空房間。上課用建議改 starter 並開啟下方 disk
+    region: singapore     # 離台灣最近
+    buildCommand: echo "no build needed"
+    startCommand: node server/server.js
+    healthCheckPath: /api/healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ROOM_TTL_HOURS
+        value: "24"
+    # 付費方案（starter 以上）才能掛持久磁碟；啟用後重啟不會遺失房間
+    # 開 disk 時一併在 envVars 加上 DATA_FILE=/var/data/rooms.json
+    # disk:
+    #   name: ctf-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
