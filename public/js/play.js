@@ -1,171 +1,256 @@
-// 觀光客（學生）畫面
+// 學生端主程式：調查桌、城市、背包、小組、場景對話、暫停與重播
 import { $, h, api, qs, store, settings, saveSettings, Live, connLabel, toast, sfx } from './common.js';
-import { createCity, meetPoint, PLAZA, WORLD } from './city.js';
+import { createCity, PLAZA, WORLD, SPOTS } from './city.js';
 import { renderDemo } from './demo.js';
-import { stationCard, lobbyCard, guideCard, exitCard } from './tasks.js';
+import { renderA, renderB, renderC, renderD } from './acts1.js';
+import { renderE, renderF, renderG, renderH, renderI } from './acts2.js';
+import { avatarStudio, pretestCard, tutorialCard, reflectCard, postCard } from './personal.js';
+import { section, btn, quoteBubble } from './ui.js';
+import { dndBusy } from './dnd.js';
 
 const code = (qs.get('room') || '').toUpperCase();
 const cred = store.get(`ctf:cred:${code}`);
 if (!code || !cred) location.replace('/?room=' + encodeURIComponent(code));
-const hostToken = store.get(`ctf:host:${code}`); // 只有單人試玩才會有
-const PKEY = `ctf:pos:${code}:${cred?.id}`;
+const hostToken = store.get(`ctf:host:${code}`);
+const RENDER = { A: renderA, B: renderB, C: renderC, D: renderD, E: renderE, F: renderF, G: renderG, H: renderH, I: renderI };
+const ACT_NAMES = { A: '郵件鑑識', B: '資料去向', C: '社交工程', D: '調查板', E: '二進位', F: '摩斯＋Base64', G: '凱薩', H: '隱寫', I: '危機簡報' };
 
-const city = createCity($('#city'), { mode: 'player' });
-let state = null, prev = null;
-let pos = store.get(PKEY) || { x: PLAZA.x - 120 + Math.random() * 240, y: PLAZA.y + Math.random() * 60 };
-let facing = 1, moving = false, autoTarget = null;
-const keys = new Set();
-let padDir = null;
+let state = null, prev = null, tab = 'desk', selAct = null, selManual = false, pendingRender = false;
+const locals = {}; // 各活動的本機暫存（選取、輸入中的文字），重新整理後保留在記憶體
+const local = (k) => (locals[k] = locals[k] || {});
 
-const ctx = {
-  code, pid: cred?.id, token: cred?.token,
-  call: (action, body = {}) => api('/api/player/' + action, { code, pid: cred.id, token: cred.token, ...body }),
-  img: (p) => `${p}?${new URLSearchParams({ code, pid: cred.id, token: cred.token })}`,
-  onCorrect: () => { city.sparkle(); }
-};
+const callApi = (action, body = {}) => api('/api/player/' + action, { code, pid: cred.id, token: cred.token, ...body });
+const imgUrl = (path, extra = {}) => `${path}?${new URLSearchParams({ code, pid: cred.id, token: cred.token, ...extra })}`;
+function baseCtx(key) {
+  return {
+    code, pid: cred.id, me: state.me, group: state.group, local: local(key),
+    call: (op, data) => callApi('act', { key, op, data }),
+    personal: (action, body) => callApi(action, body),
+    saveAvatar: (avatar, done) => callApi('avatar', { avatar, done }),
+    img: imgUrl, rerender: () => renderDesk(true)
+  };
+}
 
 // ───────── 即時連線 ─────────
 const live = new Live({ code, role: 'player', pid: cred?.id, token: cred?.token }, {
-  onState: (s) => { prev = state; state = s; render(); },
+  onState: (s) => { prev = state; state = s; onState(); },
   onPos: (list) => { if (!settings.lite) city.setPositions(list, cred.id); },
-  onStatus: (st) => { const el = $('#hud-conn'); el.innerHTML = ''; el.append(h('span', { class: 'dot ' + st }), h('span', {}, connLabel(st))); },
-  onFatal: (status) => {
-    store.del(`ctf:cred:${code}`);
-    const ov = h('div', { class: 'overlay', role: 'alertdialog', 'aria-modal': 'true' }, h('div', { class: 'card stack' },
-      h('h2', { style: { margin: 0 } }, status === 404 ? '找不到這個房間' : '身分已失效'),
-      h('p', {}, status === 404 ? '房間可能已結束或加入碼有誤。' : '請重新加入房間。'),
-      h('a', { class: 'btn primary', href: '/?room=' + code }, '重新加入')));
-    document.body.append(ov);
-  }
+  onStatus: (st) => { const el = $('#tb-conn'); el.innerHTML = ''; el.append(h('span', { class: 'dot ' + st }), h('span', { class: 'sr-only' }, connLabel(st))); },
+  onFatal: (status) => { store.del(`ctf:cred:${code}`); overlay(h('div', { class: 'card stack' }, h('h2', {}, status === 404 ? '找不到這個房間' : '身分已失效'), h('p', {}, '房間可能已清除，或請重新加入。'), h('a', { class: 'btn primary', href: '/?room=' + code }, '重新加入'))); }
 });
 
-// ───────── 畫面更新 ─────────
-let cardKey = '', card = null;
-function render() {
+function onState() {
   const s = state;
-  city.setState(s);
-  // HUD
-  $('#hud-station').textContent = s.station < 0 || s.station > 3 ? `${s.here.icon} ${s.here.name}` : `${s.here.icon} ${s.here.short}｜${s.here.name}`;
-  $('#hud-phase').textContent = s.phaseLabel;
-  const pr = s.progress;
-  let progText = '';
-  if (pr && pr.issued) progText = pr.total ? `${pr.solved}／${pr.total} 位觀光客已交旗` : '待加入觀光客';
-  else if (s.phase === 'exit' || s.phase === 'ended') progText = `${s.exitProgress.done}／${s.exitProgress.total} 位領到明信片`;
-  else progText = `${s.onlineCount} 位觀光客在線`;
-  $('#hud-prog').textContent = progText;
-  if (s.me.inRoster === false && (s.phase === 'task' || s.phase === 'opened')) $('#hud-prog').textContent += '（你是中途加入，下一站列入）';
-
-  // 任務卡
-  const issued = s.task ? 1 : 0;
-  const exitStage = s.exit ? `${s.exit.postPicked}|${s.exit.postDone}|${s.exit.dmDone}` : '';
-  const key = `${s.phase}|${s.station}|${issued}|${exitStage}`;
-  if (key !== cardKey) {
-    cardKey = key;
-    const body = $('#sheet-body');
-    body.innerHTML = '';
-    card = null;
-    let title = '任務卡';
-    if (s.phase === 'lobby') { title = '集合廣場'; body.append(lobbyCard(ctx, s)); }
-    else if (s.phase === 'guide') { title = `${s.here.short}｜${s.here.name}`; card = guideCard(ctx, s, renderDemo); card.demoStep = s.demoStep; body.append(card.el); }
-    else if ((s.phase === 'task' || s.phase === 'opened') && s.task) {
-      title = `${s.here.short}｜${s.here.name}`;
-      card = stationCard(ctx, s.station, s.task, s);
-      if (s.phase === 'opened') body.append(h('div', { class: 'solved-banner', style: { marginBottom: '.8rem' } }, `🚪 全班都交對了，大門打開了！${s.openedMsg}（下面是本站回顧，請等導覽員帶隊出發。）`));
-      body.append(card.el);
-    } else if (s.phase === 'exit' || (s.phase === 'ended' && s.exit)) {
-      title = '城市出口';
-      body.append(exitCard(ctx, s));
-    } else if (s.phase === 'ended') { title = '課程結束'; body.append(h('p', {}, '謝謝參與！')); }
-    $('#sheet-title').textContent = title;
-    // 進入新階段時自動展開
-    if (!prev || prev.phase !== s.phase || prev.station !== s.station) setSheet(true);
-  } else if (card && s.task && card.update) card.update(s.task, s);
-  else if (card && card.updateDemo) {
-    if (card.demoStep !== s.demoStep) { card.demoStep = s.demoStep; card.updateDemo(s); }
-    card.updateLabs(s);
-  }
-  // 任務卡上的大門
-  const gate = $('#gate');
-  if (s.progress && s.progress.issued && (s.phase === 'task' || s.phase === 'opened')) {
-    const open = s.opened[s.station];
-    gate.hidden = false; gate.className = 'gate ' + (open ? 'open' : '');
-    gate.textContent = open ? '🔓 大門已開' : `🔒 大門 ${s.progress.solved}／${s.progress.total}`;
-    gate.setAttribute('aria-label', open ? '本站大門已開啟' : `本站大門上鎖，已收到 ${s.progress.solved} 面旗，需要 ${s.progress.total} 面`);
-  } else gate.hidden = true;
-  $('#btn-task').hidden = !$('#sheet').classList.contains('min');
-
-  // 開門慶祝（只在本次連線親眼看到時播放，重連不重播）
-  if (prev && prev.station === s.station && !prev.opened[s.station] && s.opened[s.station]) {
-    const k = `ctf:cel:${code}:${s.station}`;
-    if (!store.get(k)) { store.set(k, 1); celebrate('🚪 全班到齊，門開了！'); }
-  }
-  if (prev && prev.phase !== s.phase && s.phase === 'task') { toast('任務發下來了！看任務卡 📋'); sfx.click(); }
-  if (prev && prev.station !== s.station && s.phase === 'guide') { toast(`前往${s.here.short}：${s.here.name}`); autoTarget = null; }
-  updateWalkBanner();
+  if (s.muteAll) settings.mute = true;
+  $('#tb-act').textContent = s.seg.act === 0 ? '進城' : s.seg.act === 3 ? '回顧' : `第${s.seg.act === 1 ? '一' : '二'}幕`;
+  $('#tb-seg').textContent = s.seg.title;
+  $('#tb-place').textContent = `📍 ${s.seg.place}`;
+  $('#tb-group').textContent = s.group ? `${s.group.name}・${s.group.myRole?.name || ''}` : '等待分組';
+  $('#bag-n').textContent = s.group?.evidence?.length || '';
+  // 暫停／重播指示
+  togglePause(s.paused);
+  if (prev && prev.replayNonce !== s.replayNonce) showScene(true);
+  if (prev && (prev.seg.index !== s.seg.index || prev.segPhase !== s.segPhase)) selManual = false;
+  if (prev && prev.seg.index !== s.seg.index) { selAct = null; toast(`導覽員開啟：${s.seg.title}`); sfx.door?.(); showScene(false); }
+  if (prev && prev.segPhase === 'guide' && s.segPhase === 'work' && prev.seg.index === s.seg.index) toast('活動開始！照著調查桌上的步驟做。');
+  // 活動完成的劇情轉場（只在親眼看到時播放）
+  for (const k of Object.keys(s.acts || {})) if (prev?.acts?.[k] && !prev.acts[k].done && s.acts[k].done) transition(k);
+  updateCityState();
+  if (tab === 'bag' || tab === 'team') renderDrawer();
+  renderDesk(false);
   renderPractice();
 }
 
-function celebrate(msg) {
+// ───────── 調查桌 ─────────
+function currentActKey() {
+  const k = state.seg.key;
+  return RENDER[k] ? k : null;
+}
+function renderDesk(force) {
+  if (!state) return;
+  const desk = $('#desk');
+  const ae = document.activeElement;
+  if (!force && ((ae && desk.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) || dndBusy())) { pendingRender = true; return; }
+  pendingRender = false;
+  const focusKey = ae && desk.contains(ae) ? (ae.getAttribute('aria-label') || ae.textContent || '').trim().slice(0, 40) : null;
+  const scroll = desk.scrollTop;
+  desk.innerHTML = '';
+  const s = state;
+  desk.append(sceneCard(s));
+  if (s.seg.key === 'create') desk.append(createDesk(s));
+  else if (s.seg.key === 'post') desk.append(postDesk(s));
+  else desk.append(actDesk(s));
+  desk.scrollTop = scroll;
+  if (focusKey) {
+    const el = [...desk.querySelectorAll('button,input,select,textarea,[tabindex]')].find((x) => ((x.getAttribute('aria-label') || x.textContent || '').trim().slice(0, 40)) === focusKey);
+    el?.focus({ preventScroll: true });
+  }
+}
+addEventListener('dnd-end', () => { if (pendingRender) setTimeout(() => renderDesk(false), 50); });
+$('#desk').addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) renderDesk(true); }, 60));
+
+function sceneCard(s) {
+  const open = local('scene').open ?? true;
+  return h('details', { class: 'scene', open: open || null, ontoggle: (e) => { local('scene').open = e.target.open; } },
+    h('summary', {}, h('b', {}, s.seg.actTitle ? `${s.seg.actTitle}　` : ''), `🎬 場景：${s.seg.title}`),
+    h('div', { class: 'stack' }, s.seg.scene.map((l) => quoteBubble(l.who, l.when, l.say)),
+      h('div', { class: 'objective' }, h('b', {}, '🎯 這一段要學會：'), s.seg.objective)));
+}
+
+function guidePanel(s) {
+  const demo = h('div'); renderDemo(demo, s.seg.key, s.demoStep, s.seg.demo);
+  return h('div', { class: 'stack' },
+    section('導覽員說明中：請看投影或這裡', '👀', h('ul', { class: 'script-lines' }, s.seg.guide.map((g) => h('li', {}, g))), demo),
+    h('p', { class: 'muted' }, '⏳ 導覽員按「開始活動」後，任務會出現在這裡。'));
+}
+
+function actDesk(s) {
+  const wrap = h('div', { class: 'stack' });
+  const keys = Object.keys(RENDER).filter((k) => s.acts?.[k]?.open);
+  const cur = currentActKey();
+  if (!s.group) { wrap.append(h('p', {}, '等待導覽員分組……')); return wrap; }
+  if (s.segPhase === 'guide' && cur && !s.acts[cur]?.open) wrap.append(guidePanel(s));
+  if (!keys.length) return wrap;
+  // 預設：目前這一段；若被前置活動擋住，跳到該前置活動
+  if (!selManual || !selAct || !keys.includes(selAct)) {
+    const a = s.acts[cur];
+    selAct = a?.open ? (a.locked ? a.lockedBy[0] : cur) : keys[keys.length - 1];
+  }
+  wrap.append(h('div', { class: 'act-tabs', role: 'tablist' }, keys.map((k) => {
+    const a = s.acts[k];
+    return h('button', { role: 'tab', class: 'act-tab' + (k === selAct ? ' on' : '') + (a.done ? ' done' : ''), 'aria-selected': String(k === selAct), onclick: () => { selAct = k; selManual = true; renderDesk(true); } },
+      `${a.done ? '✅' : a.locked ? '🔒' : '●'} ${k}｜${ACT_NAMES[k]}`);
+  })));
+  const a = s.acts[selAct];
+  const panel = h('div', { class: 'act-panel', role: 'tabpanel' });
+  if (a.locked) {
+    panel.append(h('div', { class: 'feedback info' }, `🔒 要先完成活動 ${a.lockedBy.join('、')}，拿到它的線索，才能開始這裡。`), btn(`前往活動 ${a.lockedBy[0]}`, () => { selAct = a.lockedBy[0]; selManual = true; renderDesk(true); }, 'primary'));
+  } else {
+    if (a.assisted) panel.append(h('div', { class: 'feedback info' }, '🧑‍🏫 導覽員已協助你們取得這一關的線索。'));
+    if (s.seg.key !== selAct && !a.done) panel.append(h('div', { class: 'feedback info' }, `這是活動 ${selAct}，你們還沒完成。完成後再到目前進度的活動。`));
+    const body = h('div', { class: 'act-body' });
+    try { RENDER[selAct](body, a, baseCtx(selAct)); } catch (e) { console.error(e); body.append(h('div', { class: 'feedback no' }, '畫面發生錯誤，請重新整理。')); }
+    panel.append(body);
+    panel.append(hintBox(selAct, a));
+    if (a.done && a.summary) panel.append(h('div', { class: 'summary' }, h('b', {}, '📘 概念小結：'), a.summary));
+    if (selAct === 'D' && a.done) panel.append(reflectCard(baseCtx('rf1'), 1));
+    if (selAct === 'I' && a.done) panel.append(reflectCard(baseCtx('rf2'), 2));
+  }
+  wrap.append(panel);
+  return wrap;
+}
+
+function hintBox(key, a) {
+  return h('div', { class: 'section hints' },
+    h('div', { class: 'row' }, h('b', {}, '💡 卡住了？'), btn(a.hintLevel >= 3 ? '提示都打開了' : `看第 ${a.hintLevel + 1} 層提示`, async () => { try { await callApi('hint', { key }); } catch (e) { toast(e.message, 'warn'); } }, 'small', { disabled: a.hintLevel >= 3 }),
+      h('span', { class: 'muted' }, '提示共三層，不扣分，也不直接給答案。')),
+    a.hints.length ? h('ol', { class: 'hint-list' }, a.hints.map((t) => h('li', {}, t))) : null);
+}
+
+function createDesk(s) {
+  const ctx = baseCtx('create');
+  return h('div', { class: 'stack' },
+    section('進城任務清單', '✅', tutorialCard(ctx)),
+    section('做出你的色塊人', '🎨', avatarStudio(ctx, () => { })),
+    section('入城小問卷（3 題）', '📝', pretestCard(ctx, s.pretest || [])),
+    s.segPhase === 'guide' ? h('p', { class: 'muted' }, '做完後可以先到「🗺 城市」走到應變中心，等導覽員開始第一幕。') : null);
+}
+function postDesk(s) {
+  const ctx = baseCtx('post');
+  return h('div', { class: 'stack' }, postCard(ctx, s));
+}
+
+// ───────── 場景／轉場／暫停 ─────────
+function overlay(content, { dismiss = true, cls = '' } = {}) {
+  const root = $('#overlay-root');
+  const ov = h('div', { class: 'overlay ' + cls, role: 'dialog', 'aria-modal': 'true' }, content);
+  if (dismiss) ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+  root.append(ov);
+  ov.querySelector('button,a')?.focus();
+  return ov;
+}
+function showScene(isReplay) {
+  const s = state;
+  const ov = overlay(h('div', { class: 'card stack scene-pop' }, h('div', { class: 'pill' }, isReplay ? '🔁 導覽員請大家重看指示' : `📍 ${s.seg.place}`), h('h2', {}, s.seg.title),
+    ...s.seg.scene.map((l) => quoteBubble(l.who, l.when, l.say)), h('div', { class: 'objective' }, s.seg.objective),
+    btn('我知道了', () => ov.remove(), 'primary')));
+}
+function transition(k) {
+  const msg = { A: '📨 郵件拆解完成，拿到「網址書籤」！', B: '➡️ 資料去向看清楚了！', C: '📞 跨管道查證成功！', D: '📋 交接完成——策展人來電，第二幕即將開始。', E: '📡 訊號修復！收件區代號到手。', F: '✉️ 信封拆開了！拿到舊招牌原名。', G: '🗄️ 檔案櫃打開了！拿到作品名。', H: '🖼️ 找到核准紀錄！', I: '🎉 城市創作節開幕了！' }[k];
   sfx.door();
   const el = h('div', { class: 'celebrate', role: 'status' }, h('div', { class: 'msg' }, msg));
-  document.body.append(el);
-  setTimeout(() => el.remove(), 2600);
+  document.body.append(el); setTimeout(() => el.remove(), 2800);
+}
+let pauseOv = null;
+function togglePause(on) {
+  if (on && !pauseOv) pauseOv = overlay(h('div', { class: 'card stack', style: { textAlign: 'center' } }, h('h2', {}, '⏸ 導覽員暫停中'), h('p', {}, '請看前面，等導覽員說明。你的進度都保留著。')), { dismiss: false, cls: 'pause' });
+  if (!on && pauseOv) { pauseOv.remove(); pauseOv = null; }
 }
 
-function setSheet(open) {
-  $('#sheet').classList.toggle('min', !open);
-  $('#game').classList.toggle('sheet-open', open);
-  $('#btn-min').textContent = open ? '收起 ▾' : '展開 ▴';
-  $('#btn-min').setAttribute('aria-expanded', String(open));
-  $('#btn-task').hidden = open;
-  updateInsets?.();
+// ───────── 分頁與抽屜 ─────────
+document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+function setTab(t) {
+  if (t === 'set') { openSettings(); return; }
+  tab = t;
+  document.querySelectorAll('.tab').forEach((b) => { b.classList.toggle('on', b.dataset.tab === t); b.toggleAttribute('aria-current', b.dataset.tab === t); });
+  $('#desk').hidden = t === 'city';
+  $('#cityView').hidden = t !== 'city';
+  $('#drawer').hidden = !(t === 'bag' || t === 'team');
+  if (t === 'bag') tutorial('bag');
+  if (t === 'desk' && state?.me?.tutorial?.moved) tutorial('task');
+  if (t === 'bag' || t === 'team') renderDrawer();
+  if (t === 'city') setTimeout(() => window.dispatchEvent(new Event('resize')), 30);
 }
-$('#btn-min').onclick = () => setSheet($('#sheet').classList.contains('min'));
-$('#btn-task').onclick = () => { setSheet(true); $('#sheet-body').focus?.(); };
+$('#drawer-close').onclick = () => setTab('desk');
+function renderDrawer() {
+  const body = $('#drawer-body'); body.innerHTML = '';
+  if (!state) return;
+  if (tab === 'bag') {
+    $('#drawer-title').textContent = '🎒 背包：小隊的證據卡';
+    const ev = state.group?.evidence || [];
+    body.append(h('p', { class: 'muted' }, '每張證據都可以打開「這能證明什麼／還不能證明什麼」。上一關的結果會變成下一關的工具。'),
+      ...ev.map((e) => { const L = local('bag'); return h('div', { class: 'ev-card' }, h('div', { class: 'ev-head' }, h('span', { 'aria-hidden': 'true' }, e.icon), h('b', {}, e.title)), h('p', {}, e.body),
+        h('details', { open: L[e.id] || null, ontoggle: (x) => { L[e.id] = x.target.open; } }, h('summary', {}, '這能證明什麼？還不能證明什麼？'),
+          h('div', { class: 'ev-note ok' }, '✔ 能證明：', e.proves), h('div', { class: 'ev-note' }, '？還不能證明：', e.notYet))); }));
+  }
+  if (tab === 'team') {
+    $('#drawer-title').textContent = `👥 ${state.group?.name || '小組'}`;
+    const g = state.group;
+    if (!g) { body.append(h('p', {}, '等待導覽員分組。')); return; }
+    body.append(h('p', { class: 'muted' }, '角色每段會輪換。每個角色都可以操作，請不要把裝置交給同一個人。'),
+      ...g.members.map((m) => h('div', { class: 'member' }, h('span', { class: 'dot ' + (m.online ? 'on' : 'off') }), h('b', {}, m.n + (m.id === state.me.id ? '（你）' : '')), h('span', { class: 'pill' }, m.role?.name || ''), h('div', { class: 'muted' }, m.role?.duty || ''))),
+      h('p', { class: 'muted' }, '合作時只分享遊戲裡的線索，不需要也不應該分享真實的帳號、密碼或驗證碼。'));
+  }
+}
+function tutorial(step) { if (state && !state.me.tutorial?.[step]) callApi('tutorial', { step }).catch(() => { }); }
 
-function myMeet() {
-  const m = meetPoint(state);
-  const seat = state?.me?.seat || 0;
-  const ang = (seat * 2.4) % (Math.PI * 2), r = 50 + (seat % 4) * 22;
-  return { x: m.x + Math.cos(ang) * r, y: m.y + 40 + Math.sin(ang) * r * 0.5 };
+// ───────── 城市 ─────────
+const city = createCity($('#city'), { mode: 'player' });
+const PKEY = `ctf2:pos:${code}:${cred?.id}`;
+let pos = store.get(PKEY) || { x: PLAZA.x - 300 + Math.random() * 80, y: PLAZA.y + 60 };
+let autoTarget = null, facing = 1, moving = false; const keys = new Set(); let padDir = null;
+const PLACE_IDX = { create: -1, A: -1, B: -1, C: -1, D: -1, E: 0, F: 1, G: 2, H: 3, I: 4, post: 4 };
+function meet() { const i = PLACE_IDX[state?.seg.key] ?? -1; return i < 0 ? PLAZA : SPOTS[i].meet; }
+function updateCityState() {
+  const s = state; const i = s.seg.index;
+  const idx = (k) => s.segments.findIndex((x) => x.key === k);
+  city.setState({ station: PLACE_IDX[s.seg.key] ?? -1, phase: s.segPhase, opened: ['E', 'F', 'G', 'H'].map((k) => i > idx(k)), progress: { solved: s.progress.done, total: s.progress.total, issued: true },
+    screen: [s.seg.place, s.seg.title.split('｜')[0], `${s.progress.done}／${s.progress.total} ${s.progress.unit}完成`] });
+  const m = meet(); const far = Math.hypot(pos.x - m.x, pos.y - m.y) > 220;
+  const w = $('#walk'); w.hidden = !far; w.textContent = far ? `前往 ${s.seg.place}：${s.seg.title}` : '';
 }
-function updateWalkBanner() {
-  const el = $('#walk');
-  if (!state || state.phase === 'ended') { el.hidden = true; return; }
-  const m = meetPoint(state);
-  const far = Math.hypot(pos.x - m.x, pos.y - m.y) > 220;
-  const goingNext = state.phase === 'opened' && state.station < 4;
-  if (far || goingNext) {
-    const tgt = goingNext ? state.next : state.here;
-    el.hidden = false; el.innerHTML = '';
-    el.append(goingNext ? h('span', {}, '門開了！等導覽員帶隊前往 ') : h('span', {}, '前往 '), h('b', {}, `${tgt.icon} ${tgt.name}`), h('br'), h('span', { class: 'muted' }, tgt.goal));
-  } else el.hidden = true;
-}
-
-// ───────── 移動 ─────────
-$('#btn-follow').onclick = () => { autoTarget = myMeet(); toast('跟著導覽員走 🚶'); };
-const isTyping = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable); };
-window.addEventListener('keydown', (e) => {
-  if (isTyping() || e.target.closest?.('.sheet,.overlay,.viewer,.wheel')) return;
-  const k = e.key.toLowerCase();
-  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) { keys.add(k); autoTarget = null; e.preventDefault(); }
-});
-window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
-window.addEventListener('blur', () => keys.clear());
+$('#btn-follow').onclick = () => { const m = meet(); autoTarget = { x: m.x + (Math.random() * 80 - 40), y: m.y + 40 }; toast('跟上隊伍 🚶'); };
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
+addEventListener('keydown', (e) => { if (tab !== 'city' || typing()) return; const k = e.key.toLowerCase(); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) { keys.add(k); autoTarget = null; e.preventDefault(); } });
+addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 document.querySelectorAll('.dpad button').forEach((b) => {
   const [dx, dy] = b.dataset.dir.split(',').map(Number);
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); padDir = [dx, dy]; autoTarget = null; b.setPointerCapture(e.pointerId); });
-  const stop = () => { padDir = null; };
-  b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('lostpointercapture', stop);
-  b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { pos.x += dx * 30; pos.y += dy * 30; e.preventDefault(); } });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => b.addEventListener(ev, () => { padDir = null; }));
+  b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { pos.x += dx * 40; pos.y += dy * 40; e.preventDefault(); } });
 });
-// 點地圖也能走過去
-$('#city').addEventListener('click', (e) => {
-  const r = e.currentTarget.getBoundingClientRect();
-  autoTarget = city.screenToWorld(e.clientX - r.left, e.clientY - r.top);
-});
-
-let lastSent = 0, lastSentPos = { x: 0, y: 0 }, lastT = performance.now();
+$('#city').addEventListener('click', (e) => { const r = e.currentTarget.getBoundingClientRect(); autoTarget = city.screenToWorld(e.clientX - r.left, e.clientY - r.top); });
+let lastT = performance.now(), lastSent = 0, lastPos = { x: 0, y: 0 };
 function tick(now) {
   requestAnimationFrame(tick);
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
@@ -173,78 +258,43 @@ function tick(now) {
   if (keys.has('arrowleft') || keys.has('a')) dx--; if (keys.has('arrowright') || keys.has('d')) dx++;
   if (keys.has('arrowup') || keys.has('w')) dy--; if (keys.has('arrowdown') || keys.has('s')) dy++;
   if (padDir) { dx += padDir[0]; dy += padDir[1]; }
-  if (!dx && !dy && autoTarget) {
-    const ddx = autoTarget.x - pos.x, ddy = autoTarget.y - pos.y, dist = Math.hypot(ddx, ddy);
-    if (dist < 6) autoTarget = null; else { dx = ddx / dist; dy = ddy / dist; }
-  }
-  const len = Math.hypot(dx, dy);
-  moving = len > 0;
-  if (moving) {
-    const sp = 280;
-    pos.x = Math.max(20, Math.min(WORLD.w - 20, pos.x + (dx / len) * sp * dt));
-    pos.y = Math.max(60, Math.min(WORLD.h - 10, pos.y + (dy / len) * sp * dt));
-    if (dx) facing = dx > 0 ? 1 : -1;
-  }
+  if (!dx && !dy && autoTarget) { const ax = autoTarget.x - pos.x, ay = autoTarget.y - pos.y, d = Math.hypot(ax, ay); if (d < 6) autoTarget = null; else { dx = ax / d; dy = ay / d; } }
+  const len = Math.hypot(dx, dy); moving = len > 0;
+  if (moving) { pos.x = Math.max(20, Math.min(WORLD.w - 20, pos.x + (dx / len) * 280 * dt)); pos.y = Math.max(60, Math.min(WORLD.h - 10, pos.y + (dy / len) * 280 * dt)); if (dx) facing = dx > 0 ? 1 : -1; }
   city.setMe({ x: pos.x, y: pos.y, avatar: state?.me?.avatar, nick: state?.me?.nickname, facing, moving });
-  if (now - lastSent > 300 && Math.hypot(pos.x - lastSentPos.x, pos.y - lastSentPos.y) > 4) {
-    lastSent = now; lastSentPos = { ...pos };
-    store.set(PKEY, pos);
-    if (!settings.lite) fetch('/api/player/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, pid: cred.id, token: cred.token, x: pos.x, y: pos.y }) }).catch(() => { });
-    if (state) updateWalkBanner();
+  if (now - lastSent > 300 && Math.hypot(pos.x - lastPos.x, pos.y - lastPos.y) > 4) {
+    lastSent = now; lastPos = { ...pos }; store.set(PKEY, pos);
+    if (state) {
+      tutorial('moved');
+      if (Math.hypot(pos.x - PLAZA.x, pos.y - PLAZA.y) < 160) tutorial('center');
+      updateCityState();
+      if (!settings.lite) fetch('/api/player/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, pid: cred.id, token: cred.token, x: pos.x, y: pos.y }) }).catch(() => { });
+    }
   }
 }
 requestAnimationFrame(tick);
 
-// 讓自己的色塊人留在任務卡上方可見的區域
-function updateInsets() {
-  const hud = $('.hud').getBoundingClientRect().height;
-  const sh = $('#sheet');
-  const wide = innerWidth >= 900;
-  const bottom = wide ? 0 : sh.getBoundingClientRect().height;
-  const right = wide && !sh.classList.contains('min') ? sh.getBoundingClientRect().width + 16 : 0;
-  city.setInsets(hud, Math.min(bottom, innerHeight * 0.8), right);
-  const lift = wide ? '' : `calc(${Math.round(bottom)}px + .6rem)`;
-  $('#actions').style.bottom = lift; $('#controls').style.bottom = lift;
-}
-new ResizeObserver(updateInsets).observe($('#sheet'));
-addEventListener('resize', updateInsets);
-updateInsets();
-
 // ───────── 設定 ─────────
-const coarse = matchMedia('(pointer: coarse)').matches;
-settings.dpad = settings.dpad ?? coarse;
-function applySettingsUI() { $('#controls').hidden = !settings.dpad; }
-applySettingsUI();
-$('#btn-settings').onclick = () => {
-  $('#set-motion').checked = !!settings.reduceMotion; $('#set-mute').checked = !!settings.mute; $('#set-lite').checked = !!settings.lite; $('#set-dpad').checked = !!settings.dpad;
-  $('#set-me').textContent = state ? `暱稱：${state.me.nickname}　房間：${code}` : '';
-  $('#settings').hidden = false; $('#set-close').focus();
-};
-$('#set-close').onclick = () => {
-  const liteChanged = settings.lite !== $('#set-lite').checked;
-  settings.reduceMotion = $('#set-motion').checked; settings.mute = $('#set-mute').checked; settings.lite = $('#set-lite').checked; settings.dpad = $('#set-dpad').checked;
-  saveSettings(); applySettingsUI();
-  if (liteChanged) { if (settings.lite) city.clearOthers(); live.connect(); }
-  $('#settings').hidden = true; $('#btn-settings').focus();
-};
-$('#settings').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#set-close').click(); });
+function openSettings() {
+  const ov = overlay(h('div', { class: 'card stack' }, h('h2', { style: { margin: 0 } }, '設定'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!settings.reduceMotion, onchange: (e) => { settings.reduceMotion = e.target.checked; saveSettings(); } }), '減少動態效果'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!settings.mute, onchange: (e) => { settings.mute = e.target.checked; saveSettings(); } }), '靜音（摩斯訊號仍有燈號與文字）'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!settings.lite, onchange: (e) => { settings.lite = e.target.checked; saveSettings(); live.connect(); if (settings.lite) city.clearOthers(); } }), '低網速模式（不顯示其他人走動）'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!settings.big, onchange: (e) => { settings.big = e.target.checked; saveSettings(); document.documentElement.classList.toggle('big-text', settings.big); } }), '放大文字'),
+    h('p', { class: 'muted' }, state ? `暱稱：${state.me.nickname}　房間：${code}` : ''),
+    h('div', { class: 'row' }, btn('完成', () => ov.remove(), 'primary'), h('a', { class: 'btn ghost', href: '/' }, '回入口'))));
+}
+document.documentElement.classList.toggle('big-text', !!settings.big);
 
 // ───────── 單人試玩：自己當導覽員 ─────────
 function renderPractice() {
-  if (!hostToken || state?.mode !== 'practice') return;
-  const bar = $('#practice-bar'); bar.hidden = false; $('#walk').style.top = '118px';
-  const box = $('#practice-btns'); box.innerHTML = '';
-  const act = (label, action, body = {}) => h('button', { class: 'btn small', onclick: async () => {
-    try { await api('/api/host/' + action, { code, token: hostToken, ...body }); } catch (e) { toast(e.message, 'warn'); }
-  } }, label);
-  const s = state;
-  if (s.phase === 'lobby') box.append(act('▶ 開始第一站導覽', 'startGuide'));
-  if (s.phase === 'guide') {
-    if (s.demoStep > 0) box.append(act('◀ 示範', 'demo', { step: s.demoStep - 1 }));
-    if (s.demoStep < s.demoSteps.length - 1) box.append(act('示範 ▶', 'demo', { step: s.demoStep + 1 }));
-    box.append(act('📋 開始實作', 'startTask'));
+  if (!hostToken || !state?.practice) return;
+  const bar = $('#practice-bar'); bar.hidden = false; bar.innerHTML = '';
+  const act = (label, action, body = {}) => btn(label, async () => { try { await api('/api/host/' + action, { code, token: hostToken, ...body }); } catch (e) { toast(e.message, 'warn'); } }, 'small');
+  bar.append(h('span', {}, '🧪 試玩：你也是導覽員'));
+  if (state.segPhase === 'guide') {
+    if (state.demoStep < state.seg.demo.length - 1) bar.append(act('示範 ▶', 'demo', { step: state.demoStep + 1 }));
+    if (!['create', 'post'].includes(state.seg.key)) bar.append(act('開始活動', 'start'));
   }
-  if (s.phase === 'opened') box.append(act(s.station < 3 ? '🚶 前往下一站' : '🚶 前往城市出口', 'next'));
-  if (s.phase === 'exit') box.append(h('span', { style: { fontSize: '.85rem' } }, '完成出口任務就能領明信片'));
-  if (s.phase === 'ended') bar.hidden = true;
+  if (state.seg.index < state.segments.length - 1) bar.append(act('開放下一段 ⏭', 'next'));
 }

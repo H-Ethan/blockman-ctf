@@ -1,5 +1,5 @@
-// 自動驗收：對應規格第七節 1–4 項（後端／同步邏輯）。
-// 用法：npm test   （會自動在隨機埠啟動一個獨立伺服器與暫存資料檔）
+// 自動驗收（後端＋同步）：對應規格驗收條件
+// 用法：npm test（自動在隨機埠啟動獨立伺服器與暫存資料檔）
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -8,347 +8,281 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 
 const require = createRequire(import.meta.url);
-const bank = require('../server/bank.js');
+const K = require('../server/content.js');
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const PORT = 3900 + Math.floor(Math.random() * 90);
-const DATA = path.join(os.tmpdir(), `ctf-test-${Date.now()}.json`);
+const DATA = path.join(os.tmpdir(), `ctf2-test-${Date.now()}.json`);
 const BASE = `http://127.0.0.1:${PORT}`;
-let srv;
-let passed = 0;
-
-function startServer() {
-  return new Promise((resolve, reject) => {
-    srv = spawn(process.execPath, ['server/server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA } });
-    srv.stdout.on('data', (d) => { if (String(d).includes('已啟動')) resolve(); });
-    srv.stderr.on('data', (d) => process.stderr.write(d));
-    srv.on('exit', (c) => reject(new Error('server exited ' + c)));
-  });
-}
-async function stopServer() { srv.removeAllListeners('exit'); srv.kill('SIGTERM'); await new Promise((r) => srv.once('exit', r)); }
-
-async function post(p, body) {
-  const r = await fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const j = await r.json();
-  return { status: r.status, ...j };
-}
-
-// 最小 SSE 客戶端：持續保存最新 state
-function sse(query) {
-  const ctl = new AbortController();
-  const client = { state: null, events: 0, close: () => ctl.abort(), waiters: [] };
-  (async () => {
-    try {
-      const r = await fetch(`${BASE}/api/events?${new URLSearchParams(query)}`, { signal: ctl.signal });
-      const dec = new TextDecoder(); let buf = '';
-      for await (const chunk of r.body) {
-        buf += dec.decode(chunk, { stream: true });
-        let i;
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const block = buf.slice(0, i); buf = buf.slice(i + 2);
-          const ev = /event: (.*)/.exec(block)?.[1]; const data = /data: (.*)/.exec(block)?.[1];
-          if (ev === 'state') { client.state = JSON.parse(data); client.events++; client.waiters = client.waiters.filter((w) => !w()); }
-        }
-      }
-    } catch { /* aborted */ }
-  })();
-  client.until = (pred, ms = 3000) => new Promise((res, rej) => {
-    if (client.state && pred(client.state)) return res(client.state);
-    const t = setTimeout(() => rej(new Error('等待逾時：' + pred.toString())), ms);
-    client.waiters.push(() => { if (client.state && pred(client.state)) { clearTimeout(t); res(client.state); return true; } return false; });
-  });
-  return client;
-}
+let srv, passed = 0;
+const ok = (n) => { passed++; console.log('  ✔', n); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function ok(name) { passed++; console.log('  ✔', name); }
 
-// 依變體算出正確答案（測試端自行解題，不讀伺服器答案）
-function solve(stationIdx, task) {
-  switch (task.type) {
-    case 'binary': return 'FLAG{' + String.fromCharCode(parseInt(task.pattern, 2)) + '}';
-    case 'morse-base64': {
-      const L = Object.entries(bank.MORSE).find(([, m]) => m === task.morse)[0];
-      return 'flag{' + Buffer.from(task.mailboxes[L], 'base64').toString() + '}';
-    }
-    case 'caesar': {
-      // 由已知明文推出金鑰
-      const k = (task.knownCipher.charCodeAt(0) - task.knownPlain.charCodeAt(0) + 26) % 26;
-      assert.equal(bank.caesar(task.knownPlain, k), task.knownCipher);
-      return '  ' + bank.caesar(task.cipher, -k).toLowerCase() + ' ';
-    }
-    default: return null;
-  }
+function start() {
+  return new Promise((res, rej) => {
+    srv = spawn(process.execPath, ['server/server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_FILE: DATA, PUBLIC_URL: '' } });
+    srv.stdout.on('data', (d) => { if (String(d).includes('已啟動')) res(); });
+    srv.stderr.on('data', (d) => process.stderr.write(d));
+    srv.on('exit', (c) => rej(new Error('server exited ' + c)));
+  });
+}
+async function stop() { srv.removeAllListeners('exit'); srv.kill('SIGTERM'); await new Promise((r) => srv.once('exit', r)); }
+async function post(p, b) { const r = await fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, ...(await r.json()) }; }
+function sse(q) {
+  const ctl = new AbortController(); const c = { state: null, close: () => ctl.abort(), w: [], cleared: false };
+  (async () => { try {
+    const r = await fetch(`${BASE}/api/events?${new URLSearchParams(q)}`, { signal: ctl.signal }); c.status = r.status;
+    const dec = new TextDecoder(); let buf = '';
+    for await (const ch of r.body) { buf += dec.decode(ch, { stream: true }); let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) { const b = buf.slice(0, i); buf = buf.slice(i + 2); const ev = /event: (.*)/.exec(b)?.[1], d = /data: (.*)/.exec(b)?.[1];
+        if (ev === 'state') { c.state = JSON.parse(d); c.w = c.w.filter((f) => !f()); } if (ev === 'cleared') c.cleared = true; } }
+  } catch { } })();
+  c.until = (pred, ms = 4000) => new Promise((res, rej) => { if (c.state && pred(c.state)) return res(c.state); const t = setTimeout(() => rej(new Error('逾時：' + pred)), ms); c.w.push(() => { if (c.state && pred(c.state)) { clearTimeout(t); res(c.state); return true; } return false; }); });
+  return c;
 }
 
 async function main() {
-  await startServer();
-  console.log(`伺服器：${BASE}\n`);
-
-  // ── 題庫正確性（第 4 項的資料面）──
-  console.log('【題庫】');
-  for (const j of bank.JOURNEYS) {
-    assert.equal(parseInt(j.binary, 2), j.code); assert.equal(String.fromCharCode(j.code), j.letter);
-    assert.equal(j.litPlaces.reduce((a, b) => a + b, 0), j.code);
-    assert.equal(bank.MORSE[j.letter], j.morse);
-    assert.equal(Buffer.from(j.base64, 'base64').toString(), j.word);
+  await start();
+  console.log(`伺服器：${BASE}\n\n【內容與題組】`);
+  assert.ok(K.VARIANTS.length >= 8);
+  for (const v of K.VARIANTS) {
+    for (let r = 0; r < 2; r++) {
+      const [a, b] = v.sources[r];
+      const merged = [...a].map((x, i) => (x === '1' || b[i] === '1' ? '1' : '0')).join('');
+      assert.equal(merged, K.toBinary(v.zone[r])); assert.notEqual(a, merged); assert.notEqual(b, merged);
+    }
+    assert.equal(K.MORSE[v.box], v.morse); assert.equal(Buffer.from(v.letter64, 'base64').toString(), `OLD-${v.old}`);
+    assert.equal(K.caesar(v.old, v.shift), v.rubbing); assert.equal(K.caesar(v.cabinet, -v.shift), v.art);
+    assert.ok(fs.existsSync(path.join(ROOT, 'private-assets', `${v.id}-archive.png`)));
   }
-  ok(`${bank.JOURNEYS.length} 組旅程變體：二進位、ASCII、摩斯、Base64 對照正確`);
-  for (const a of bank.ARTWORKS) {
-    assert.equal(bank.caesar(a.cipher, -a.shift), a.file);
-    assert.ok(a.shift >= 2 && a.shift <= 4);
-    assert.equal([...a.file].filter((c) => c.charCodeAt(0) - 65 + a.shift > 25).length, 1, '每題恰好經過一次環繞');
-    assert.equal(bank.caesar('SIGN', a.shift), a.signCipher);
-    assert.ok(fs.existsSync(path.join(ROOT, 'private-assets', `${a.id}-record.png`)));
-  }
-  ok(`${bank.ARTWORKS.length} 組作品變體：位移 2～4 因人而異、可由 SIGN 推出金鑰、恰好一次環繞、圖片素材齊全`);
-  for (const st of bank.STATIONS) assert.ok(st.story && st.principle.length >= 3 && st.labs.length >= 2 && st.prompts.length >= 2);
-  assert.equal(Buffer.from('5a6Y5pa55bCP57eo', 'base64').toString(), '官方小編');
-  ok('四站皆有劇情、原理、實驗室挑戰與導覽提問；神祕信件 Base64 正確');
-  assert.equal(bank.caesar('ROSE', 3), 'URVH'); assert.equal(bank.caesar('Z', 3), 'C');
-  assert.equal(Buffer.from('TE9PSw==', 'base64').toString(), 'LOOK'); assert.equal(bank.toBinary('A'), '01000001');
-  ok('示範題：01000001→65→A、.-→A、TE9PSw==→LOOK、ROSE→URVH、Z→C');
-  for (const s of ['FLAG{B}', 'flag{b}', '  B ', 'Ｆｌａｇ｛ｂ｝', 'b']) assert.equal(bank.normalizeFlag(s), 'B');
-  assert.equal(bank.normalizeFlag('FLAG{v2-r7}'), 'V2R7'); assert.equal(bank.normalizeFlag('V2－R7'), 'V2R7');
-  ok('交旗正規化：大小寫、外圍空白、全形、純答案皆可');
+  assert.equal(K.VARIANTS[0].letter64, 'T0xELUdPTEQ='); assert.equal(K.VARIANTS[0].rubbing, 'JROG'); assert.equal(K.VARIANTS[0].cabinet, 'URVH');
+  assert.deepEqual(K.VARIANTS[0].sources[0], ['01000000', '00001101']);
+  ok(`${K.VARIANTS.length} 組同難度旅程：兩份受損備份可合併、摩斯、Base64、凱薩已知明文、隱藏紀錄素材皆正確（含規格範例 MA／B／OLD-GOLD／JROG／URVH→ROSE）`);
 
-  // ── 1. 教師開房，三個獨立工作階段加入 ──
-  console.log('\n【1】開房與加入');
+  console.log('\n【開房、分組、角色】');
   const room = await post('/api/rooms', { mode: 'live' });
-  assert.ok(/^\d{4}$/.test(room.code));
+  const H = (a, b = {}) => post('/api/host/' + a, { code: room.code, token: room.hostToken, ...b });
+  assert.equal((await post('/api/host/start', { code: room.code, token: 'x' })).status, 403);
   const host = sse({ code: room.code, role: 'host', token: room.hostToken });
   const proj = sse({ code: room.code, role: 'projector' });
-  const bad = await fetch(`${BASE}/api/events?code=${room.code}&role=host&token=wrong`);
-  assert.equal(bad.status, 403);
-  const badAct = await post('/api/host/startGuide', { code: room.code, token: 'nope' });
-  assert.equal(badAct.status, 403);
-  ok('投影端只讀；錯誤主持憑證被拒（403）');
-
-  const names = ['小安', '阿杰', '美美'];
   const P = [];
-  for (const n of names) {
-    const j = await post('/api/join', { code: room.code, nickname: n, avatar: { head: '#ff0000', body: '#00ff00', feet: '#0000ff' } });
-    assert.equal(j.status, 200);
-    P.push({ ...j, nick: n, es: sse({ code: room.code, role: 'player', pid: j.id, token: j.token }) });
+  for (const n of ['甲', '乙', '丙', '丁', '戊']) { const j = await post('/api/join', { code: room.code, nickname: n }); P.push({ ...j, n, es: sse({ code: room.code, role: 'player', pid: j.id, token: j.token }) }); }
+  const pc = (p, action, body) => post('/api/player/' + action, { code: room.code, pid: p.id, token: p.token, ...body });
+  let hs = await host.until((s) => s.groups.reduce((a, g) => a + g.members.length, 0) === 5 && s.groups.every((g) => g.members.every((m) => m.online)));
+  assert.equal(hs.groups.length, 2); assert.equal(hs.groups[0].members.length, 4);
+  const pj = await proj.until((s) => s.playerCount === 5); assert.equal(pj.groups, undefined);
+  ok('教師開房、5 位學生加入，自動依加入順序分組（4＋1）；投影端只讀、不含名單細節；錯誤主持憑證被拒');
+  // 教師把戊移到第 1 組 → 改用「重新平均分組」成 3＋2
+  await H('regroup', { size: 3 });
+  hs = await host.until((s) => s.groups.length === 2 && s.groups[0].members.length === 3);
+  const g1 = hs.groups[0], g2 = hs.groups[1];
+  const roles = new Set(g1.members.map((m) => m.role)); assert.equal(roles.size, 3);
+  ok('教師重新平均分組（3＋2）；三人組的角色各不相同');
+  const r0 = (await P[0].es.until((s) => s.group)).group.myRole.name;
+  await H('next');
+  const r1 = (await P[0].es.until((s) => s.seg.key === 'A')).group.myRole.name;
+  assert.notEqual(r0, r1);
+  ok('換段時角色自動輪替');
+
+  // 前測與角色
+  for (const p of P) await pc(p, 'survey', { kind: 'pre', answers: { q1: 'a', q2: 'u', q3: 'b' } });
+  assert.equal((await pc(P[0], 'survey', { kind: 'pre', answers: { q1: 'a' } })).status, 400);
+  ok('前測三題（可選「不確定」），缺答會被拒');
+
+  console.log('\n【活動開放、暫停、分組協作】');
+  const gA = P.filter((p) => g1.members.some((m) => m.id === p.id));
+  const gB = P.filter((p) => g2.members.some((m) => m.id === p.id));
+  assert.equal((await pc(gA[0], 'act', { key: 'A', op: 'reveal', data: { what: 'header' } })).status, 400);
+  await H('start');
+  await H('pause', { on: true });
+  assert.equal((await pc(gA[0], 'act', { key: 'A', op: 'reveal', data: { what: 'header' } })).status, 423);
+  await H('pause', { on: false });
+  ok('導覽中不能作答；教師暫停時操作被擋（423），繼續後恢復');
+  const A = (p, op, data) => pc(p, 'act', { key: 'A', op, data });
+  await A(gA[0], 'reveal', { what: 'header' });
+  const sv = await gA[1].es.until((s) => s.acts?.A?.view?.revealed?.header);
+  assert.ok(sv.acts.A.view.sender.addr.includes('@'));
+  ok('小組共享狀態：一位組員展開寄件資訊，其他組員畫面同步更新');
+  // 前置檢查：單一線索不足以提交判斷
+  assert.match((await A(gA[0], 'decide', { reason: 'r1', channel: 'c1' })).msg, /先完成/);
+  await A(gA[0], 'reveal', { what: 'link' }); await A(gA[2], 'reveal', { what: 'image' });
+  const chips = { from_name: 'source', from_addr: 'source', reply_to: 'source', sign: 'source', subject: 'content', greet: 'content', attach: 'content', link: 'request', ask: 'request', deadline: 'pressure', secret: 'pressure' };
+  for (const [c, z] of Object.entries(chips)) await A(gA[c.length % 3], 'place', { chip: c, zone: z });
+  assert.equal((await A(gA[0], 'checkSort')).ok, true);
+  for (const [l, t] of Object.entries({ t1: 'none', t2: 'login', t3: 'deadline', t4: 'data', t5: 'none' })) await A(gA[1], 'tag', { line: l, tag: t });
+  assert.equal((await A(gA[1], 'checkTags')).ok, true);
+  for (const [s, c] of Object.entries({ s1: 'known', s2: 'known', s3: 'known', s4: 'todo', s5: 'known', s6: 'infer', s7: 'todo' })) await A(gA[2], 'board', { stmt: s, col: c });
+  assert.equal((await A(gA[2], 'checkBoard')).ok, false); // s2 是推測
+  await A(gA[2], 'board', { stmt: 's2', col: 'infer' }); assert.equal((await A(gA[2], 'checkBoard')).ok, true);
+  const bad = await A(gA[0], 'decide', { reason: 'r4', channel: 'c2' }); assert.equal(bad.ok, false); assert.match(bad.msg, /同一個來源/);
+  const good = await A(gA[0], 'decide', { reason: 'r1', channel: 'c1' }); assert.ok(good.ok && good.actDone);
+  ok('活動 A：需查看多個相關線索、區分事實與推測；只看單一線索或用同一來源查證不能過關');
+
+  // 斷線重連：恢復同一組、同一題、證據
+  const before = gA[1].es.state; gA[1].es.close(); await sleep(150);
+  hs = await host.until((s) => s.groups[0].members.some((m) => m.id === gA[1].id && !m.online));
+  gA[1].es = sse({ code: room.code, role: 'player', pid: gA[1].id, token: gA[1].token });
+  const after = await gA[1].es.until((s) => s.acts?.A?.done);
+  assert.equal(after.group.id, before.group.id); assert.ok(after.group.evidence.some((e) => e.id === 'bookmark'));
+  ok('斷線不會被移出小組；重連後拿回原角色、原題組與證據');
+
+  // 遲到者
+  const late = await post('/api/join', { code: room.code, nickname: '遲到' });
+  const lateEs = sse({ code: room.code, role: 'player', pid: late.id, token: late.token });
+  const ls = await lateEs.until((s) => s.group);
+  assert.ok(ls.acts.A.open); lateEs.close();
+  ok('遲到者自動加入小組，可直接參與目前段落');
+
+  console.log('\n【活動 B、C、D：資料去向、跨管道查證、證據板】');
+  await H('next'); await H('start');
+  const Bq = (p, op, data) => pc(p, 'act', { key: 'B', op, data });
+  assert.match((await Bq(gA[0], 'send', { page: 'fake' })).msg, /拖到/);
+  await Bq(gA[0], 'drop', { page: 'fake' }); const sent = await Bq(gA[0], 'send', { page: 'fake' }); assert.match(sent.msg, /陌生收件箱.*撤回/);
+  assert.match((await Bq(gA[1], 'checkEdges')).msg, /兩條路/);
+  await Bq(gA[1], 'drop', { page: 'real' }); await Bq(gA[1], 'send', { page: 'real' });
+  for (const [f, t] of [['mail', 'fake'], ['fake', 'bad'], ['bm', 'real']]) await Bq(gA[2], 'edge', { from: f, to: t });
+  assert.ok((await Bq(gA[2], 'checkEdges')).ok); assert.ok((await Bq(gA[0], 'sentence', { looks: 'l1', dest: 'd1' })).actDone);
+  ok('活動 B：虛構資料卡實際展示資料去向，兩條路都要試、能撤回，並說出路線');
+  await H('next'); await H('start');
+  const Cq = (p, op, data) => pc(p, 'act', { key: 'C', op, data });
+  const ask = await Cq(gA[0], 'act', { choice: 'askGroup' }); assert.equal(ask.ok, false);
+  const dm = await Cq(gA[1], 'call', { via: 'groupdm' }); assert.equal(dm.ok, false);
+  let cs = await gA[0].es.until((s) => s.acts?.C?.view?.chat?.some((m) => m.text === '是我，快點！'));
+  assert.equal(cs.acts.C.view.verified, false);
+  await Cq(gA[0], 'act', { choice: 'pause' }); assert.ok((await Cq(gA[1], 'call', { via: 'phone' })).ok);
+  for (const [m, b] of Object.entries({ m1: 'pressure', m2: 'request', m3: 'request', m4: 'pressure', m5: 'block', m6: 'pressure' })) await Cq(gA[2], 'bin', { msg: m, bin: b });
+  assert.ok((await Cq(gA[2], 'checkBins')).ok);
+  assert.equal((await Cq(gA[0], 'reply', { parts: ['p3', 'p1', 'p2'] })).ok, false);
+  assert.ok((await Cq(gA[0], 'reply', { text: '我不會轉傳驗證碼，我會用聯絡簿原本的電話跟你確認。' })).actDone);
+  // 另一組由教師記錄口頭完成
+  const CqB = (op, data) => pc(gB[0], 'act', { key: 'C', op, data });
+  ok('活動 C：在原群組追問、私訊同一帳號都不算獨立查證；用原存聯絡方式才確認；回覆需含兩重點（可自由文字）');
+
+  await H('next'); await H('start');
+  const Dq = (p, op, data) => pc(p, 'act', { key: 'D', op, data });
+  const blk = await pc(gB[0], 'act', { key: 'D', op: 'checkMap', data: {} }); assert.equal(blk.status, 400); assert.match(blk.error, /先完成前一個活動/);
+  ok('前一活動的結果是下一活動的前提：沒完成 A–C 的小組無法跳到 D');
+  for (const [a, b, l] of [['n1', 'n2', 'seen'], ['n3', 'n4', 'seen'], ['n4', 'n5', 'seen'], ['n6', 'n7', 'seen'], ['n8', 'n9', 'seen']]) { await Dq(gA[0], 'edge', { a, b }); await Dq(gA[0], 'label', { edge: [a, b].sort().join('-'), label: l }); }
+  assert.match((await Dq(gA[0], 'checkMap')).msg, /標記再想想/);
+  await Dq(gA[0], 'label', { edge: 'n1-n2', label: 'infer' }); assert.ok((await Dq(gA[0], 'checkMap')).ok);
+  assert.equal((await Dq(gA[1], 'unknown', { pick: 'u3' })).ok, false); await Dq(gA[1], 'unknown', { pick: 'u2' });
+  assert.equal((await Dq(gA[2], 'summary', { blanks: ['假郵件', '聯絡簿', '學姊沒有要碼', '就是學長做的', '通報'] })).ok, false);
+  assert.ok((await Dq(gA[2], 'summary', { blanks: ['一封假的合作郵件', '聯絡簿原有電話', '學姊本人沒有要驗證碼', '誰架設假頁面', '通報策展人並改用書籤'] })).actDone);
+  await pc(gA[0], 'reflect', { act: 1, observed: '網址不同', inferred: '從公開頁拿圖', todo: '是誰', basis: '連結實際目的地', consent: false });
+  ok('活動 D：關係圖每條線要標「已觀察／合理推測／待確認」；不能把推測當事實、不能無證據指控');
+
+  // 教師補線索：讓第 2 組跟上（模擬裝置故障）
+  for (const k of ['A', 'B', 'C', 'D']) await H('assist', { gid: g2.id, key: k });
+  const gbS = await gB[0].es.until((s) => s.acts?.D?.done && s.acts.D.assisted);
+  assert.ok(gbS.group.evidence.some((e) => e.id === 'timeline'));
+  ok('教師可為卡住或裝置故障的小組「補線索」，報告會標記為教師協助');
+
+  console.log('\n【第二幕：E→F→G→H→I 證據鏈】');
+  await H('next'); await H('start');
+  const v = K.VARIANTS.find((x) => x.id === hs.groups[0].variant);
+  const E = (p, op, data) => pc(p, 'act', { key: 'E', op, data });
+  const e0 = (await gA[0].es.until((s) => s.acts?.E?.view)).acts.E.view, e1 = (await gA[1].es.until((s) => s.acts?.E?.view)).acts.E.view;
+  assert.deepEqual(Object.keys(e0.mine[0]), ['s1']); assert.deepEqual(Object.keys(e1.mine[0]), ['s2']);
+  assert.ok(!JSON.stringify(e0).includes(v.sources[0][1]) || v.sources[0][1] === v.sources[0][0]);
+  ok('活動 E：每位組員只拿到自己那份受損備份，必須交流才能重建');
+  const cmp = await E(gA[0], 'compare', { row: 0, cell: 1 }); assert.match(cmp.msg, /相同|不同/);
+  for (const r of [0, 1]) {
+    const [s1, s2] = v.sources[r];
+    for (let c = 0; c < 8; c++) if (s1[c] === '1') await E(gA[0], 'toggle', { row: r, cell: c });
+    assert.equal((await E(gA[0], 'checkBits', { row: r })).ok, false); // 只靠自己那份不夠
+    for (let c = 0; c < 8; c++) if (s2[c] === '1' && s1[c] !== '1') await E(gA[1], 'toggle', { row: r, cell: c });
+    assert.ok((await E(gA[1], 'checkBits', { row: r })).ok);
+    assert.equal((await E(gA[2], 'letter', { row: r, ch: v.zone[r] })).ok, false); // 不能跳過加總
+    await E(gA[2], 'sum', { row: r, value: v.zone.charCodeAt(r) }); await E(gA[2], 'letter', { row: r, ch: v.zone[r] });
   }
-  await host.until((s) => s.players.length === 3 && s.players.every((p) => p.online));
-  ok('三位觀光客加入，教師端看到在線狀態');
+  assert.ok((await E(gA[0], 'explain', { pick: 'e1' })).actDone);
+  ok('二進位：逐位重建 → 位值加總 → 查 ASCII，中間步驟不能跳過；只有一份備份無法通過');
+  await H('next'); await H('start');
+  const F = (p, op, data) => pc(p, 'act', { key: 'F', op, data });
+  const f0 = (await gA[0].es.until((s) => s.acts?.F?.view)).acts.F.view;
+  assert.equal(f0.opened, null); assert.ok(!JSON.stringify(f0).includes(v.letter64));
+  const wrongBox = K.MAILBOX_LETTERS.find((b) => b !== v.box);
+  assert.match((await F(gA[0], 'open', { box: wrongBox })).msg, /退件/);
+  await F(gA[0], 'tag', { tags: f0.signal.map((u) => (u === 1 ? 'S' : 'L')).join('') });
+  await F(gA[0], 'open', { box: v.box });
+  const f1 = (await gA[1].es.until((s) => s.acts.F.view.opened)).acts.F.view;
+  assert.equal(f1.opened.letter, v.letter64);
+  assert.equal((await F(gA[1], 'decode', { text: 'OLD-GOLDX' })).ok, false);
+  await F(gA[1], 'decode', { text: Buffer.from(f1.opened.letter, 'base64').toString() });
+  assert.equal((await F(gA[2], 'q', { pick: 'q2' })).ok, false); assert.ok((await F(gA[2], 'q', { pick: 'q1' })).actDone);
+  ok('摩斯：觀察脈衝標記長短、開錯信箱有退件條；Base64 信件只在開對信箱後才送到前端；需分辨 Base64 與加密');
+  await H('next'); await H('start');
+  const G = (p, op, data) => pc(p, 'act', { key: 'G', op, data });
+  const g0 = (await gA[0].es.until((s) => s.acts?.G?.view)).acts.G.view;
+  assert.equal(g0.old, v.old); assert.equal(g0.decoded, null);
+  const first = g0.tiles.find((t) => t.ch === v.old[0]); await G(gA[0], 'place', { slot: 0, tile: first.id });
+  assert.match((await G(gA[0], 'checkPairs')).msg, /只對上一組/);
+  assert.match((await G(gA[0], 'wheel', { shift: v.shift, dir: 'forward' })).msg, /鎖住/);
+  const used = new Set(); for (let i = 0; i < 4; i++) { const t = g0.tiles.find((x) => x.ch === v.old[i] && !used.has(x.id)); used.add(t.id); await G(gA[1], 'place', { slot: i, tile: t.id }); }
+  assert.ok((await G(gA[1], 'checkPairs')).ok); await G(gA[2], 'wheel', { shift: v.shift, dir: 'forward' });
+  assert.match((await G(gA[2], 'decode', { word: K.caesar(v.cabinet, v.shift) })).msg, /方向/);
+  assert.ok((await G(gA[2], 'decode', { word: v.art })).actDone);
+  ok('凱薩：必須四組字母都核對一致才解鎖字母輪；轉錯方向有回饋');
+  // 圖片授權：第 2 組（未取得作品名）拿不到封存圖
+  const imgNo = await fetch(`${BASE}/api/img/archive?${new URLSearchParams({ code: room.code, pid: gB[0].id, token: gB[0].token, name: v.art })}`);
+  assert.equal(imgNo.status, 403);
+  await H('next'); await H('start');
+  const imgOk = await fetch(`${BASE}/api/img/archive?${new URLSearchParams({ code: room.code, pid: gA[0].id, token: gA[0].token, name: v.art })}`);
+  assert.equal(imgOk.status, 200); assert.equal(imgOk.headers.get('content-type'), 'image/png');
+  const Hq = (p, op, data) => pc(p, 'act', { key: 'H', op, data });
+  assert.equal((await Hq(gA[0], 'pick', { name: 'STAR' })).ok, false); await Hq(gA[0], 'pick', { name: v.art });
+  assert.ok(!(await Hq(gA[1], 'explore', { region: 'br', channel: 'RGB', contrast: 20, zoom: 3 })).text.includes(v.code));
+  assert.ok((await Hq(gA[1], 'explore', { region: 'br', channel: 'B', contrast: 20, zoom: 3 })).text.includes(v.record));
+  const wrongV = await Hq(gA[2], 'submit', { version: 'V1', scope: K.SCOPES.find((x) => x !== v.scope), code: v.code });
+  assert.match(wrongV.msg, /範圍/);
+  await Hq(gA[2], 'submit', { version: 'V2', scope: v.scope, code: v.code });
+  assert.ok((await Hq(gA[0], 'sentence', { text: `我認為應使用 V2，因為畫框中的核准紀錄寫${v.record}` })).actDone);
+  ok('隱寫：素材只發給取得作品名的小組；全彩高對比讀不到、藍色通道才揭露；錯誤版本會說明範圍與發布位置不同');
+  await H('next'); await H('start');
+  const I = (p, op, data) => pc(p, 'act', { key: 'I', op, data });
+  for (const [it, an] of [['version', 'no'], ['scope', 'no'], ['privacy', 'yes']]) await I(gA[0], 'check', { item: it, ans: an });
+  await I(gA[0], 'checkList');
+  const pub1 = await I(gA[1], 'publish'); assert.equal(pub1.ok, false);
+  await I(gA[1], 'queue', { item: 'V1', action: 'remove' }); await I(gA[1], 'queue', { item: 'V2', action: 'add' });
+  await I(gA[1], 'scopes', { scopes: [v.scope] }); await I(gA[1], 'note', { text: '依作者核准紀錄改發 V2' });
+  assert.ok((await I(gA[1], 'publish')).ok);
+  for (const [f, c] of Object.entries({ f1: 'fact', f2: 'fact', f3: 'fact', f4: 'guess', f5: 'fact' })) await I(gA[2], 'fact', { stmt: f, col: c });
+  assert.equal((await I(gA[2], 'checkFacts')).ok, false); await I(gA[2], 'fact', { stmt: 'f2', col: 'guess' }); await I(gA[2], 'checkFacts');
+  assert.ok((await I(gA[0], 'brief', { blanks: ['畫框核准紀錄', '撤下 V1 改發 V2', '誰更換了排程', '攝影師與作者'] })).actDone);
+  ok('危機簡報：親手撤下 V1、加入 V2、只選核准範圍；區分「找到版本差異」與「知道誰蓄意更換」');
 
-  // 暖身
-  for (const [i, p] of P.entries()) await post('/api/player/vote', { code: room.code, pid: p.id, token: p.token, choice: ['reply', 'verify', 'unsure'][i] });
-  const w = await post('/api/player/warmup', { code: room.code, pid: P[0].id, token: P[0].token, flag: 'flag{go}' });
-  assert.ok(w.correct);
-  const pj = await proj.until((s) => s.agg.warmupFlags === 1 && s.agg.votes.reply === 1);
-  assert.equal(pj.players, undefined, '投影端不可拿到個人名單');
-  ok('暖身投票只呈現彙總、暖身旗 FLAG{GO} 不計入四站');
+  console.log('\n【回顧、報告、清除】');
+  await H('next');
+  for (const p of P) await pc(p, 'survey', { kind: 'post', answers: { p1: 'c', p2: 'c', p3: 'b' }, transfer: '先不給碼，從官網確認', consent: p === P[0] });
+  await pc(P[0], 'survey', { kind: 'feedback', answers: { g1: '打電話那段很投入' }, consent: true });
+  const pjEnd = await proj.until((s) => s.finale && s.prePost);
+  assert.ok(pjEnd.finale.some((f) => f.art === v.art));
+  const rep = await (await fetch(`${BASE}/api/report?code=${room.code}&token=${room.hostToken}`)).json();
+  assert.equal(rep.prePost[0].preN, 5); assert.equal(rep.prePost[0].post, 1); assert.equal(rep.prePost[0].improved, 5);
+  assert.ok(rep.misconceptions.some((m) => m.name.includes('顯示名稱')));
+  assert.ok(rep.acts.find((a) => a.key === 'A').steps.length >= 4);
+  assert.equal(rep.consentTexts.length, 1);
+  assert.equal((await fetch(`${BASE}/api/report?code=${room.code}&token=wrong`)).status, 403);
+  ok('教師報告：前後測差異與樣本數、各活動中間步驟、誤區與追問句；只收集同意分享的文字；需主持憑證');
 
-  // ── 2. 四站：前兩人交對維持鎖門，最後一人才同步開門 ──
-  console.log('\n【2】同步開門與計數');
-  await post('/api/host/startGuide', { code: room.code, token: room.hostToken });
-  for (let s = 0; s < 4; s++) {
-    await post('/api/host/demo', { code: room.code, token: room.hostToken, step: 2 });
-    await P[0].es.until((st) => st.station === s && st.phase === 'guide' && st.demoStep === 2);
-    assert.equal(P[0].es.state.task, undefined, '導覽時不應發題');
-    const labId = bank.STATIONS[s].labs[0].id;
-    const d1 = await post('/api/player/discover', { code: room.code, pid: P[0].id, token: P[0].token, id: labId });
-    const d2 = await post('/api/player/discover', { code: room.code, pid: P[0].id, token: P[0].token, id: labId });
-    assert.deepEqual([d1.first, d2.first], [true, false]);
-    const bad = await post('/api/player/discover', { code: room.code, pid: P[0].id, token: P[0].token, id: 'zzz' });
-    assert.equal(bad.status, 400);
-    await proj.until((x) => x.labs && x.labs[0].count === 1);
-    const t = await post('/api/host/startTask', { code: room.code, token: room.hostToken });
-    assert.ok(t.ok);
-    await Promise.all(P.map((p) => p.es.until((st) => st.phase === 'task' && st.station === s && st.task)));
-    // 隔離：各人只拿到自己的題目、不含答案
-    const tasks = P.map((p) => p.es.state.task);
-    assert.ok(new Set(tasks.map((x) => x.variant)).size === 3, '三人拿到不同變體');
-    const blob = JSON.stringify(P[0].es.state);
-    const ans1 = bank.answerFor(s, { journey: bank.JOURNEYS.findIndex((j) => j.id === tasks[0].variant), artwork: bank.ARTWORKS.findIndex((a) => a.id === tasks[0].variant) });
-    if (s === 0 || s === 2) assert.ok(!blob.includes(`"${ans1}"`), '題目資料不得含答案');
+  // 伺服器重啟後保留
+  await sleep(500); [host, proj, ...P.map((p) => p.es)].forEach((x) => x.close());
+  await stop(); await start();
+  const back = sse({ code: room.code, role: 'player', pid: gA[0].id, token: gA[0].token });
+  const bs = await back.until((s) => s.acts);
+  assert.ok(bs.acts.I.done); assert.equal(bs.seg.key, 'post');
+  ok('伺服器重啟後房間、小組、證據與進度都保留');
+  // 試玩房分離
+  const pr = await post('/api/rooms', { mode: 'practice', nickname: '試' });
+  assert.equal((await post('/api/join', { code: pr.code, nickname: 'x' })).status, 403);
+  ok('單人試玩房與正式房間分離，他人無法加入');
+  // 清除
+  const cl = await post('/api/host/clear', { code: room.code, token: room.hostToken }); assert.ok(cl.ok);
+  await sleep(200); assert.ok(back.cleared);
+  assert.equal((await post('/api/join', { code: room.code, nickname: 'x' })).status, 404);
+  back.close();
+  ok('教師清除房間紀錄後，學生被登出、房間不可再加入');
 
-    let answers;
-    if (s < 3) answers = tasks.map((tk) => solve(s, tk));
-    else {
-      // 第四站用等效文字探索介面取得確認碼
-      answers = [];
-      for (const p of P) {
-        const r0 = await post('/api/player/explore', { code: room.code, pid: p.id, token: p.token, region: 'bottom-right', zoom: 1, contrast: 1 });
-        assert.ok(!/確認碼/.test(r0.text));
-        const r1 = await post('/api/player/explore', { code: room.code, pid: p.id, token: p.token, region: 'bottom-right', zoom: 3, contrast: 12 });
-        const code = /確認碼 ([A-Z0-9]+)/.exec(r1.text)[1];
-        answers.push(`FLAG{V2-${code}}`);
-        const img = await fetch(`${BASE}/api/img/record?code=${room.code}&pid=${p.id}&token=${p.token}`);
-        assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/png');
-      }
-    }
-    // 第一人：先答錯、再答對、再重送
-    const wrong = await post('/api/player/submit', { code: room.code, pid: P[0].id, token: P[0].token, flag: 'FLAG{NOPE}' });
-    assert.equal(wrong.correct, false); assert.match(wrong.message, /還差一步/);
-    await post('/api/player/submit', { code: room.code, pid: P[0].id, token: P[0].token, flag: answers[0] });
-    const dup = await post('/api/player/submit', { code: room.code, pid: P[0].id, token: P[0].token, flag: answers[0] });
-    assert.ok(dup.already);
-    await post('/api/player/submit', { code: room.code, pid: P[1].id, token: P[1].token, flag: answers[1] });
-    let st = await proj.until((x) => x.progress.solved === 2);
-    assert.equal(st.phase, 'task'); assert.equal(st.opened[s], false);
-    // 最後一人：同時重複送出 5 次，開門只觸發一次
-    const burst = await Promise.all(Array.from({ length: 5 }, () => post('/api/player/submit', { code: room.code, pid: P[2].id, token: P[2].token, flag: answers[2] })));
-    assert.equal(burst.filter((r) => r.opened).length, 1, '開門只觸發一次');
-    st = await proj.until((x) => x.phase === 'opened');
-    assert.deepEqual(st.progress, { solved: 3, total: 3, issued: true });
-    await Promise.all(P.map((p) => p.es.until((x) => x.phase === 'opened' && x.opened[s])));
-    const hp = (await host.until((x) => x.phase === 'opened')).players;
-    assert.equal(hp[0].st[s].attempts, 2, '答錯一次＋答對一次，重送不重算');
-    ok(`${bank.STATIONS[s].short}：實驗室發現只計一次並同步到投影；2/3 維持鎖門、3/3 同步開門；答錯／重送／同時送出計數正確`);
-    await post('/api/host/next', { code: room.code, token: room.hostToken });
-  }
-
-  // 多人同時答對也只開一次門（另開房間測）
-  {
-    const r2 = await post('/api/rooms', { mode: 'live' });
-    const ps = [];
-    for (let i = 0; i < 12; i++) ps.push(await post('/api/join', { code: r2.code, nickname: 'u' + i }));
-    await post('/api/host/startGuide', { code: r2.code, token: r2.hostToken });
-    await post('/api/host/startTask', { code: r2.code, token: r2.hostToken });
-    const results = await Promise.all(ps.map((p, i) => post('/api/player/submit', {
-      code: r2.code, pid: p.id, token: p.token, flag: bank.JOURNEYS[i % bank.JOURNEYS.length].letter
-    })));
-    assert.equal(results.filter((r) => r.correct).length, 12);
-    assert.equal(results.filter((r) => r.opened).length, 1);
-    ok('12 人同時答對：全部記錄、開門只觸發一次');
-  }
-
-  // ── 3. 刷新、斷線、遲到、改分母、教師回房 ──
-  console.log('\n【3】斷線與恢復');
-  const r3 = await post('/api/rooms', { mode: 'live' });
-  const h3 = sse({ code: r3.code, role: 'host', token: r3.hostToken });
-  const a = await post('/api/join', { code: r3.code, nickname: '甲' });
-  const b = await post('/api/join', { code: r3.code, nickname: '乙' });
-  await post('/api/host/startGuide', { code: r3.code, token: r3.hostToken });
-  await post('/api/host/startTask', { code: r3.code, token: r3.hostToken });
-  let ea = sse({ code: r3.code, role: 'player', pid: a.id, token: a.token });
-  const before = await ea.until((s) => s.task);
-  await post('/api/player/submit', { code: r3.code, pid: a.id, token: a.token, flag: solve(0, before.task) });
-  // 刷新：關掉連線、用同一身分重連
-  ea.close(); await sleep(150);
-  const hs = await h3.until((s) => s.players.find((p) => p.id === a.id && !p.online));
-  assert.ok(hs.players.find((p) => p.id === a.id).inRoster, '斷線不自動移出名單');
-  const rej = await post('/api/join', { code: r3.code, pid: a.id, token: a.token });
-  assert.ok(rej.resumed);
-  ea = sse({ code: r3.code, role: 'player', pid: a.id, token: a.token });
-  const after = await ea.until((s) => s.task);
-  assert.equal(after.task.variant, before.task.variant); assert.equal(after.task.solved, true);
-  assert.equal(after.phase, 'task');
-  ok('刷新後領回原題與已通關狀態');
-  const forged = await post('/api/player/submit', { code: r3.code, pid: a.id, token: b.token, flag: 'X' });
-  assert.equal(forged.status, 401);
-  ok('冒用他人身分被拒（401）；暱稱只作顯示');
-
-  // 遲到加入：預設不列入本站
-  const c = await post('/api/join', { code: r3.code, nickname: '丙' });
-  const ec = sse({ code: r3.code, role: 'player', pid: c.id, token: c.token });
-  const cs = await ec.until((s) => s.task);
-  assert.equal(cs.me.inRoster, false);
-  let hst = await h3.until((s) => s.players.length === 3);
-  assert.equal(hst.progress.total, 2);
-  ok('遲到者可加入、拿到題目，預設不列入本站分母');
-  // 老師把遲到者補入 → 分母 3；乙仍未完成
-  const add = await post('/api/host/roster', { code: r3.code, token: r3.hostToken, playerId: c.id, include: true });
-  assert.equal(add.total, 3);
-  // 乙無法參與 → 移出；分母 2，甲已完成、丙未完成 → 鎖門
-  const rm = await post('/api/host/roster', { code: r3.code, token: r3.hostToken, playerId: b.id, include: false });
-  assert.equal(rm.total, 2); assert.equal(rm.opened, false);
-  // 丙答對 → 2/2 開門
-  const cr = await post('/api/player/submit', { code: r3.code, pid: c.id, token: c.token, flag: solve(0, cs.task) });
-  assert.ok(cr.counted && cr.opened);
-  ok('教師補入／移出更新分母，達標時才開門');
-  // 移出最後一位未完成者也會觸發開門
-  await post('/api/host/next', { code: r3.code, token: r3.hostToken });
-  await post('/api/host/startTask', { code: r3.code, token: r3.hostToken });
-  hst = await h3.until((s) => s.station === 1 && s.phase === 'task');
-  assert.equal(hst.progress.total, 3, '下一站起遲到者自動列入');
-  const tA = (await ea.until((s) => s.station === 1 && s.task)).task;
-  await post('/api/player/submit', { code: r3.code, pid: a.id, token: a.token, flag: solve(1, tA) });
-  const tC = (await ec.until((s) => s.station === 1 && s.task)).task;
-  await post('/api/player/submit', { code: r3.code, pid: c.id, token: c.token, flag: solve(1, tC) });
-  const last = await post('/api/host/roster', { code: r3.code, token: r3.hostToken, playerId: b.id, include: false });
-  assert.ok(last.opened);
-  ok('移出最後一位未完成者後同步開門（無自動交旗、無時間到強制開門）');
-  // 分母為零維持待發題／待加入
-  const r4 = await post('/api/rooms', { mode: 'live' });
-  await post('/api/host/startGuide', { code: r4.code, token: r4.hostToken });
-  await post('/api/host/startTask', { code: r4.code, token: r4.hostToken });
-  const p4 = sse({ code: r4.code, role: 'projector' });
-  const z = await p4.until((s) => s.phase === 'task');
-  assert.deepEqual([z.progress.total, z.opened[0]], [0, false]);
-  p4.close();
-  ok('分母為零時維持待加入，不會開門');
-
-  // 教師回到房間（新的工作階段）
-  h3.close(); await sleep(100);
-  const h3b = sse({ code: r3.code, role: 'host', token: r3.hostToken });
-  const back = await h3b.until((s) => s.players);
-  assert.equal(back.station, 1); assert.equal(back.phase, 'opened');
-  ok('教師斷線後用主持憑證恢復主持');
-
-  // 伺服器重啟後資料仍在
-  await sleep(500);
-  [ea, ec, h3b, host, proj, ...P.map((p) => p.es)].forEach((x) => x.close());
-  await stopServer();
-  await startServer();
-  const rr = await post('/api/join', { code: r3.code, pid: a.id, token: a.token });
-  assert.ok(rr.resumed);
-  const ea2 = sse({ code: r3.code, role: 'player', pid: a.id, token: a.token });
-  const s2 = await ea2.until((s) => s.me);
-  assert.deepEqual([s2.station, s2.phase, s2.me.solved[0], s2.me.solved[1]], [1, 'opened', true, true]);
-  ea2.close();
-  ok('伺服器重啟後房間、進度、題目分配皆保留');
-
-  // ── 出口 ──
-  console.log('\n【出口】');
-  {
-    const pr = await post('/api/rooms', { mode: 'practice', nickname: '試玩' });
-    const H = { code: pr.code, token: pr.hostToken };
-    const me = { code: pr.code, pid: pr.player.id, token: pr.player.token };
-    const joinPractice = await post('/api/join', { code: pr.code, nickname: '路人' });
-    assert.equal(joinPractice.status, 403);
-    const es = sse({ code: pr.code, role: 'player', pid: me.pid, token: me.token });
-    await post('/api/host/startGuide', H);
-    for (let s = 0; s < 4; s++) {
-      await post('/api/host/startTask', H);
-      const tk = (await es.until((x) => x.station === s && x.task)).task;
-      let flag = solve(s, tk);
-      if (s === 3) {
-        const r = await post('/api/player/explore', { ...me, region: 'bottom-right', zoom: 2, contrast: 10 });
-        flag = 'V2-' + /確認碼 ([A-Z0-9]+)/.exec(r.text)[1];
-      }
-      const r = await post('/api/player/submit', { ...me, flag });
-      assert.ok(r.opened, '單人試玩：自己答對即開門');
-      await post('/api/host/next', H);
-    }
-    await es.until((x) => x.phase === 'exit' && x.exit);
-    const crop = await post('/api/player/exit', { ...me, step: 'post', choice: 'crop' });
-    assert.equal(crop.message, '裁切移除了背景，但核准紀錄對應的是 V2。');
-    const keep = await post('/api/player/exit', { ...me, step: 'post', choice: 'keep' });
-    assert.equal(keep.correct, false);
-    await post('/api/player/exit', { ...me, step: 'post', choice: 'v2' });
-    const nocheck = await post('/api/player/exit', { ...me, step: 'confirmPost', checked: ['bg'] });
-    assert.equal(nocheck.correct, false);
-    assert.ok((await post('/api/player/exit', { ...me, step: 'confirmPost', checked: ['bg', 'mirror'] })).correct);
-    const dm1 = await post('/api/player/exit', { ...me, step: 'dm', choice: 'name' });
-    assert.match(dm1.message, /仍不足以證明身分/);
-    assert.ok((await post('/api/player/exit', { ...me, step: 'dm', choice: 'verify' })).correct);
-    const fin = await es.until((x) => x.exit && x.exit.dmDone);
-    assert.equal(fin.exit.quote, bank.QUOTE);
-    assert.equal(fin.agg.exitPostFirst.crop, 1); assert.equal(fin.agg.exitDmFirst.name, 1);
-    es.close();
-    ok('出口：裁切 V1 回饋正確、保留 V1 可重選、需檢查背景與反光；驗證碼選項可重試；首次選擇計入彙總');
-  }
-
-  await stopServer();
-  fs.rmSync(DATA, { force: true });
+  await stop(); fs.rmSync(DATA, { force: true });
   console.log(`\n全部通過：${passed} 項`);
 }
-
-main().catch(async (e) => {
-  console.error('\n✘ 失敗：', e);
-  try { await stopServer(); } catch { }
-  process.exit(1);
-});
+main().catch(async (e) => { console.error('\n✘ 失敗：', e); try { await stop(); } catch { } process.exit(1); });

@@ -4,24 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1d1b33">
-<title>失蹤的明信片｜觀光客</title>
+<title>色塊人城市｜數位應變小隊</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/game2.css">
 </head>
-<body>
-<main class="game sheet-open" id="game">
-  <canvas id="city" aria-label="色塊人城市地圖。可用方向鍵或畫面按鈕移動，不影響解題。"></canvas>
+<body class="app">
+<header class="topbar" aria-label="狀態列">
+  <div class="tb-title"><span id="tb-act" class="pill"></span> <b id="tb-seg">連線中…</b> <span id="tb-place" class="muted-l"></span></div>
+  <div class="tb-right">
+    <span id="tb-group" class="pill"></span>
+    <span class="conn" id="tb-conn"><span class="dot wait"></span><span class="sr-only">連線中</span></span>
+  </div>
+  <nav class="tabs" aria-label="主要畫面">
+    <button class="tab on" data-tab="desk" aria-current="page">🗂 調查桌</button>
+    <button class="tab" data-tab="city">🗺 城市</button>
+    <button class="tab" data-tab="bag">🎒 背包 <span id="bag-n" class="badge"></span></button>
+    <button class="tab" data-tab="team">👥 小組</button>
+    <button class="tab" data-tab="set" aria-label="設定">⚙️</button>
+  </nav>
+</header>
 
-  <header class="hud" aria-label="狀態列">
-    <div class="station" id="hud-station">📍 集合廣場</div>
-    <span class="phase" id="hud-phase">集合</span>
-    <span class="prog" id="hud-prog" role="status" aria-live="polite"></span>
-    <span class="conn" id="hud-conn"><span class="dot wait"></span><span>連線中…</span></span>
-    <button class="icon-btn" id="btn-settings" aria-label="設定" title="設定">⚙️</button>
-  </header>
+<main id="desk" class="desk" tabindex="-1" aria-label="調查桌"></main>
 
-  <div class="walk-banner" id="walk" hidden></div>
-
+<section id="cityView" class="cityview" hidden aria-label="城市地圖">
+  <canvas id="city" aria-label="色塊人城市地圖。可用方向鍵或畫面按鈕移動，移動不影響解題。"></canvas>
+  <div class="walk-banner" id="walk"></div>
   <div class="controls" id="controls">
     <div class="dpad" role="group" aria-label="移動">
       <button class="up" data-dir="0,-1" aria-label="往上走">▲</button>
@@ -30,38 +38,16 @@
       <button class="down" data-dir="0,1" aria-label="往下走">▼</button>
     </div>
   </div>
-  <div class="action-bar" id="actions">
-    <button class="btn" id="btn-follow">🚩 跟上導覽員</button>
-    <button class="btn primary" id="btn-task" hidden>📋 打開任務卡</button>
-  </div>
+  <div class="action-bar"><button class="btn primary" id="btn-follow">🚩 跟上隊伍</button></div>
+</section>
 
-  <section class="sheet" id="sheet" aria-labelledby="sheet-title">
-    <div class="sheet-head">
-      <h2 id="sheet-title">任務卡</h2>
-      <span class="gate" id="gate" hidden></span>
-      <button class="btn small ghost" id="btn-min" aria-expanded="true" aria-controls="sheet-body">收起 ▾</button>
-    </div>
-    <div class="sheet-body" id="sheet-body"></div>
-  </section>
+<aside id="drawer" class="drawer" hidden role="dialog" aria-modal="false" aria-labelledby="drawer-title">
+  <div class="drawer-head"><h2 id="drawer-title"></h2><button class="btn small ghost" id="drawer-close">關閉 ✕</button></div>
+  <div id="drawer-body" class="drawer-body"></div>
+</aside>
 
-  <div id="practice-bar" hidden style="position:absolute;left:50%;transform:translateX(-50%);top:58px;z-index:7;background:#1f1d2e;color:#fff;border-radius:14px;padding:.4rem .6rem;display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;box-shadow:var(--shadow)">
-    <span style="font-size:.85rem">🧪 試玩：你同時是導覽員</span>
-    <span id="practice-btns" class="row"></span>
-  </div>
-</main>
-
-<div class="overlay" id="settings" hidden role="dialog" aria-modal="true" aria-labelledby="set-title">
-  <div class="card stack">
-    <h2 id="set-title" style="margin:0">設定</h2>
-    <label class="check"><input type="checkbox" id="set-motion"> 減少動態效果</label>
-    <label class="check"><input type="checkbox" id="set-mute"> 靜音</label>
-    <label class="check"><input type="checkbox" id="set-lite"> 低網速模式（不顯示其他觀光客走動）</label>
-    <label class="check"><input type="checkbox" id="set-dpad"> 顯示方向按鈕</label>
-    <p class="muted" id="set-me"></p>
-    <div class="row"><button class="btn primary" id="set-close">完成</button><a class="btn ghost" href="/">回入口</a></div>
-  </div>
-</div>
-
+<div id="practice-bar" class="practice-bar" hidden></div>
+<div id="overlay-root"></div>
 <script type="module" src="/js/play.js"></script>
 </body>
 </html>

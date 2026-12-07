@@ -3,23 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>失蹤的明信片｜導覽員主持台</title>
+<title>色塊人城市｜導覽員主持台</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/game2.css">
 </head>
 <body class="teacher">
 <header class="t-top">
-  <div>
-    <div style="font-size:.8rem;opacity:.8">學生加入碼</div>
-    <div class="code" id="t-code">----</div>
-  </div>
+  <div><div style="font-size:.8rem;opacity:.8">學生加入碼</div><div class="code" id="t-code">----</div></div>
   <div class="stack" style="flex:1;min-width:240px">
-    <div id="t-join" class="mono" style="font-size:.95rem;word-break:break-all"></div>
+    <div id="t-join" class="mono" style="font-size:.92rem;word-break:break-all"></div>
     <div class="row">
-      <button class="btn small" id="b-qr">📱 顯示加入 QR Code</button>
-      <a class="btn small" id="b-proj" target="_blank" rel="noopener">📽️ 開啟投影畫面</a>
+      <button class="btn small" id="b-qr">📱 加入 QR Code</button>
+      <a class="btn small" id="b-proj" target="_blank" rel="noopener">📽️ 投影畫面</a>
+      <a class="btn small" id="b-report" target="_blank" rel="noopener">📊 教師報告</a>
       <button class="btn small" id="b-key">🔑 複製主持連結</button>
-      <a class="btn small" href="/cheatsheet.html" target="_blank" rel="noopener">📄 速查頁</a>
+      <a class="btn small" href="/guide.html" target="_blank" rel="noopener">📄 教師手冊</a>
     </div>
   </div>
   <span class="conn" id="t-conn"><span class="dot wait"></span> 連線中…</span>
@@ -27,50 +26,36 @@
 <div id="t-warn"></div>
 <main class="t-grid">
   <div class="stack">
-    <section class="card stack" aria-labelledby="now-h">
-      <h2 id="now-h">現在</h2>
-      <div class="row" style="justify-content:space-between">
-        <div><div id="t-station" style="font-size:1.4rem;font-weight:900"></div><span class="pill" id="t-phase"></span> <span class="pill" id="t-door"></span></div>
+    <section class="card stack" aria-labelledby="seg-h">
+      <h2 id="seg-h">🧭 課程進度</h2>
+      <div class="seg-line" id="t-segs"></div>
+      <div class="row" style="justify-content:space-between;align-items:flex-start">
+        <div><div id="t-segtitle" style="font-size:1.3rem;font-weight:900"></div><span class="pill" id="t-phase"></span> <span class="pill" id="t-lesson"></span></div>
         <div style="text-align:right"><div class="bigprog" id="t-prog" aria-live="polite"></div><div class="muted" id="t-prog-sub"></div></div>
       </div>
-      <div class="bar" aria-hidden="true"><i id="t-bar" style="width:0"></i></div>
       <div class="row" id="t-main"></div>
       <div class="row" id="t-sec"></div>
       <div class="feedback" id="t-fb" role="status" aria-live="polite"></div>
+      <div class="row muted" style="font-size:.9rem">⏱ 本段 <b class="mono" id="t-time">00:00</b> ／ 建議 <b id="t-plan">--</b>　全課程 <b class="mono" id="t-class">00:00</b> <span id="t-pace"></span></div>
     </section>
-
-    <section class="card stack" aria-labelledby="pace-h">
-      <h2 id="pace-h">⏱ 節奏（只有你看得到）</h2>
-      <div class="row" style="justify-content:space-between">
-        <div><div class="muted">全課程</div><div class="timer" id="t-class">00:00</div></div>
-        <div><div class="muted">本階段</div><div class="timer" id="t-phase-time">00:00</div></div>
-        <div><div class="muted">建議時間</div><div class="timer" id="t-plan">--</div></div>
-      </div>
-      <div class="pace" id="t-pace"></div>
-    </section>
-
-    <section class="card stack" aria-labelledby="demo-h" id="demo-card">
-      <h2 id="demo-h">🎬 導覽：劇情・原理・示範・提問</h2>
-      <div class="demo-steps" id="t-steps"></div>
-      <div class="script-box" id="t-script"></div>
-      <details><summary style="cursor:pointer;font-weight:700">預覽投影上的示範</summary><div id="t-demo" style="margin-top:.5rem"></div></details>
+    <section class="card stack" aria-labelledby="sc-h">
+      <h2 id="sc-h">🎬 導覽台詞卡</h2>
+      <div id="t-script"></div>
     </section>
   </div>
-
   <div class="stack">
-    <section class="card stack" aria-labelledby="roster-h">
-      <div class="row" style="justify-content:space-between"><h2 id="roster-h" style="margin:0">👥 本站名單</h2>
-        <label class="check" style="min-height:auto"><input type="checkbox" id="t-explain"> 顯示解說（答案）</label></div>
-      <p class="muted" style="margin:0;font-size:.88rem">勾選＝列入本站分母。斷線不會自動移出。中途加入者預設下一站才列入。</p>
-      <div style="overflow-x:auto;max-height:60vh;overflow-y:auto"><table class="roster" id="t-roster"></table></div>
+    <section class="card stack" aria-labelledby="g-h">
+      <div class="row" style="justify-content:space-between"><h2 id="g-h" style="margin:0">👥 分組（拖曳隊員可換組）</h2>
+        <div class="row"><button class="btn small" id="b-regroup4">重新平均分組（每組 4）</button><button class="btn small" id="b-regroup3">每組 3</button></div></div>
+      <p class="muted" style="margin:0;font-size:.88rem">遲到者會自動加入最新一組。可拖曳隊員到別組，或用隊員旁的選單。拖到「＋新的一組」可開新組。</p>
+      <div class="gcards" id="t-groups"></div>
     </section>
-    <section class="card stack" aria-labelledby="agg-h">
-      <h2 id="agg-h">📊 彙總</h2>
-      <div class="aggs" id="t-aggs"></div>
+    <section class="card stack" aria-labelledby="m-h">
+      <h2 id="m-h">📋 小組進度（綠＝完成，黃＝作答中）</h2>
+      <div style="overflow-x:auto"><table class="matrix" id="t-matrix"></table></div>
     </section>
   </div>
 </main>
-
 <div class="overlay" id="qr-ov" hidden role="dialog" aria-modal="true" aria-label="加入 QR Code">
   <div class="card stack" style="text-align:center">
     <div id="qr-box" style="max-width:360px;margin:0 auto"></div>

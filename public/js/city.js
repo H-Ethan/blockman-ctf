@@ -3,11 +3,11 @@ import { drawBlockman, roundRect, settings } from './common.js';
 
 export const WORLD = { w: 1800, h: 1150 };
 export const SPOTS = [
-  { key: 's1', name: '霓虹招牌街', meet: { x: 430, y: 860 }, color: '#ff4fa3' },
-  { key: 's2', name: '燈塔郵局', meet: { x: 430, y: 410 }, color: '#19b3a6' },
-  { key: 's3', name: '旋轉招牌店', meet: { x: 900, y: 410 }, color: '#ff8c1a' },
-  { key: 's4', name: '明信片藝廊', meet: { x: 1420, y: 430 }, color: '#8b5cf6' },
-  { key: 'exit', name: '城市出口', meet: { x: 1500, y: 900 }, color: '#e0a800' }
+  { key: 's1', name: '廣播設備室', meet: { x: 430, y: 860 }, color: '#ff4fa3' },
+  { key: 's2', name: '郵局訊號台', meet: { x: 430, y: 410 }, color: '#19b3a6' },
+  { key: 's3', name: '舊招牌店', meet: { x: 900, y: 410 }, color: '#ff8c1a' },
+  { key: 's4', name: '藝廊', meet: { x: 1420, y: 430 }, color: '#8b5cf6' },
+  { key: 'exit', name: '創作節展場', meet: { x: 1500, y: 900 }, color: '#e0a800' }
 ];
 export const PLAZA = { x: 900, y: 940 };
 const ROAD = [[900, 940], [430, 940], [430, 860], [430, 410], [900, 410], [1420, 410], [1500, 430], [1500, 900]];
@@ -139,7 +139,7 @@ function drawStatic(c, S) {
   c.fillStyle = '#2a2747'; roundRect(c, PLAZA.x - 120, PLAZA.y - 230, 240, 130, 14); c.fill();
   c.fillStyle = '#5b56a8'; roundRect(c, PLAZA.x - 108, PLAZA.y - 218, 216, 106, 8); c.fill();
   c.fillStyle = '#2a2747'; c.fillRect(PLAZA.x - 8, PLAZA.y - 100, 16, 40);
-  label(c, PLAZA.x, PLAZA.y + 105, '集合廣場', '#4a3d20');
+  label(c, PLAZA.x, PLAZA.y + 105, '城市應變中心', '#4a3d20');
   // 裝飾房屋與樹
   const houses = [[640, 760], [700, 860], [1120, 760], [1200, 880], [1280, 760], [1000, 600], [1150, 600], [620, 560], [1700, 600], [1680, 980], [260, 1020], [120, 840], [1650, 160], [1100, 120], [600, 1080], [1250, 1060]];
   houses.forEach(([x, y], i) => house(c, x, y, ['#f28482', '#84a59d', '#f6bd60', '#b5838d', '#6d9dc5'][i % 5]));
@@ -185,7 +185,7 @@ function neonStreet(c) {
   ['#ff4fa3', '#4cc9f0', '#ffd43b'].forEach((col, i) => { c.strokeStyle = col; c.lineWidth = 6; roundRect(c, x + 16, y + 20 + i * 72, 98, 50, 10); c.stroke(); });
   c.fillStyle = '#6b6b80'; c.fillRect(560, 760, 18, 120); // 方向牌柱
   c.fillStyle = '#3a3560'; c.beginPath(); c.moveTo(520, 760); c.lineTo(640, 760); c.lineTo(660, 785); c.lineTo(640, 810); c.lineTo(520, 810); c.fill();
-  label(c, 265, 980, '① 霓虹招牌街', '#b3125f');
+  label(c, 265, 980, '① 廣播設備室', '#b3125f');
 }
 function lighthouse(c) {
   const x = 190, y = 180;
@@ -200,7 +200,7 @@ function lighthouse(c) {
   c.fillStyle = '#0f6f67'; c.beginPath(); c.moveTo(px - 12, py); c.lineTo(px + 85, py - 50); c.lineTo(px + 182, py); c.fill();
   c.fillStyle = '#fff'; c.fillRect(px + 70, py + 40, 34, 60);
   for (let i = 0; i < 5; i++) { c.fillStyle = '#d7e3ef'; c.fillRect(px + 8 + (i % 5) * 32, py + 10, 26, 22); }
-  label(c, 300, 500, '② 燈塔郵局', '#0b6d65');
+  label(c, 300, 500, '② 郵局訊號台', '#0b6d65');
 }
 function swirlShop(c) {
   const x = 820, y = 190;
@@ -209,7 +209,7 @@ function swirlShop(c) {
   c.fillStyle = '#fff3e0'; c.fillRect(x + 16, y + 30, 50, 60); c.fillRect(x + 104, y + 30, 50, 60);
   // 檔案櫃
   c.fillStyle = '#6b4a2b'; c.fillRect(x + 72, y + 40, 26, 80);
-  label(c, 905, 540, '③ 旋轉招牌店', '#a34f00');
+  label(c, 905, 540, '③ 舊招牌店', '#a34f00');
 }
 function gallery(c) {
   const x = 1300, y = 170;
@@ -217,14 +217,14 @@ function gallery(c) {
   c.fillStyle = '#8b5cf6'; c.beginPath(); c.moveTo(x - 14, y); c.lineTo(x + 150, y - 60); c.lineTo(x + 314, y); c.fill();
   for (let i = 0; i < 4; i++) { c.fillStyle = '#c49a52'; c.fillRect(x + 20 + i * 70, y + 30, 54, 44); c.fillStyle = '#fff'; c.fillRect(x + 26 + i * 70, y + 36, 42, 32); }
   for (let i = 0; i < 5; i++) { c.fillStyle = '#d9d2f2'; c.fillRect(x + 20 + i * 56, y + 150, 16, 0); }
-  label(c, 1450, 560, '④ 明信片藝廊', '#5b2fc4');
+  label(c, 1450, 560, '④ 藝廊', '#5b2fc4');
 }
 function exitGate(c) {
   const x = 1620, y = 900;
   c.fillStyle = '#e0a800'; c.fillRect(x - 70, y - 120, 22, 140); c.fillRect(x + 48, y - 120, 22, 140);
   c.fillStyle = '#b38600'; c.fillRect(x - 80, y - 140, 160, 30);
   c.fillStyle = '#e03131'; c.fillRect(x - 20, y - 40, 40, 56); c.fillStyle = '#fff'; c.fillRect(x - 12, y - 28, 24, 6);
-  label(c, 1620, 1050, '城市出口', '#8a6400');
+  label(c, 1620, 1050, '創作節展場', '#8a6400');
 }
 
 // ───────── 動態元素（依房間狀態）─────────
@@ -235,7 +235,7 @@ function drawDynamic(c, s, t, sc) {
   const pr = s?.progress;
   // 城市螢幕文字
   c.fillStyle = '#fff'; c.font = '800 17px "Noto Sans TC",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  const lines = station < 0 ? ['📩 新私訊', '恭喜作品獲選明信片！', '請傳驗證碼給小編'] : station >= 4 ? ['城市出口', '領取你的明信片', ''] : [`${['①', '②', '③', '④'][station]} ${s.phase === 'guide' ? '導覽中' : '進行中'}`, pr && pr.issued ? (pr.total ? `${pr.solved}／${pr.total} 已交旗` : '待加入') : '請看示範', ''];
+  const lines = s?.screen || ['城市創作節', '今晚 19:00 開幕', '應變小隊集合'];
   lines.forEach((ln, i) => c.fillText(ln, PLAZA.x, PLAZA.y - 190 + i * 28));
   // 第一站：街燈依全班進度點亮
   const lit1 = opened[0] ? 8 : station === 0 && pr && pr.total ? Math.floor((pr.solved / pr.total) * 8) : 0;
@@ -252,7 +252,7 @@ function drawDynamic(c, s, t, sc) {
   }
   // 方向牌
   c.font = '800 16px "Noto Sans TC",sans-serif'; c.fillStyle = opened[0] ? '#ffe066' : '#77738f';
-  c.fillText(opened[0] ? '港口 →' : '斷電中', 585, 786);
+  c.fillText(opened[0] ? '郵局 →' : '訊號中斷', 585, 786);
   // 港口路線（全班完成後亮起）
   if (opened[0]) {
     c.save(); c.strokeStyle = 'rgba(255,220,90,.85)'; c.lineWidth = 10; c.setLineDash([18, 14]);
@@ -279,7 +279,7 @@ function drawDynamic(c, s, t, sc) {
   c.scale(Math.max(0.06, Math.abs(Math.cos(spin))), 1);
   c.fillStyle = opened[2] ? '#ffd43b' : '#ff8c1a'; roundRect(c, -70, -26, 140, 52, 12); c.fill();
   c.fillStyle = '#1f1d2e'; c.font = '900 20px "Noto Sans TC",sans-serif';
-  c.fillText(opened[2] ? '檔名已還原' : 'URVH?', 0, 2);
+  c.fillText(opened[2] ? '字母輪修好' : '字母輪？', 0, 2);
   c.restore();
   // 藝廊：顯示各人找回的作品檔名（不含姓名）
   const files = s?.galleryFiles || [];

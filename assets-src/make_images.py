@@ -16,7 +16,11 @@ os.makedirs(PRIV, exist_ok=True)
 os.makedirs(PUB, exist_ok=True)
 
 arts = json.loads(subprocess.check_output(
-    ['node', '-e', "process.stdout.write(JSON.stringify(require('./server/bank.js').ARTWORKS))"], cwd=ROOT))
+    ['node', '-e', "process.stdout.write(JSON.stringify(require('./server/content.js').VARIANTS))"], cwd=ROOT))
+PALETTES = [['#7b5ea7', '#f2c6de', '#3d2b56'], ['#f29b30', '#ffe08a', '#7a4b12'], ['#8f9aa6', '#dfe6ee', '#3b4450'], ['#d9534f', '#f7d1cd', '#5b2220'],
+            ['#e7b98f', '#fff1e2', '#7a5332'], ['#9fb7e0', '#eef3fb', '#3c4f73'], ['#4f8f5b', '#d5eed9', '#1f3d25'], ['#2c4a8a', '#cdd8f0', '#111d38'],
+            ['#e0568f', '#fbd3e3', '#5c1736'], ['#b88a2e', '#f6e7bf', '#4a3610']]
+STYLES = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10']
 
 def find_font(bold=True):
     cands = ['/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
@@ -130,77 +134,76 @@ def version_tag(img, text):
     d.rounded_rectangle([14, 14, 84, 52], 10, fill=(255, 255, 255))
     d.text((26, 16), text, font=font(26), fill=(40, 40, 50))
 
-def make_version(art, ver):
-    W, H = 640, 480
-    img = Image.new('RGB', (W, H), (240, 240, 240))
-    mirror = None
-    if ver == 'V1':
-        mirror = ['預約確認單', '12/19 (六) 14:30', '星光造型 2 號座', '小林　#A-1129', '（虛構資料）']
-    studio_bg(img, (0, 0, W, H), art['palette'], mirror)
-    draw_portrait(img, (60, 40, W - 60, H - 10), art['palette'], art['id'], seed=zlib.crc32(art["id"].encode()))
-    version_tag(img, ver)
-    img.save(os.path.join(PRIV, f"{art['id']}-{ver.lower()}.png"), optimize=True)
-
-def wood_frame(img, inner, seed):
-    """畫一個灰褐木紋畫框，平均亮度接近 PIVOT。"""
+# 畫框：紅、綠通道是高頻雜訊，藍通道乾淨；隱藏文字只寫進藍通道（+5），
+# 所以必須「只看藍色通道」並拉高對比才讀得清楚。前端工具用同一組中心值。
+BASE = (140, 120, 124)
+def channel_frame(img, inner, seed):
     rnd = random.Random(seed)
-    W, H = img.size
-    px = img.load()
+    W, H = img.size; px = img.load()
     ix0, iy0, ix1, iy1 = inner
-    phase = rnd.random() * 6
     for y in range(H):
         for x in range(W):
-            if ix0 <= x < ix1 and iy0 <= y < iy1:
-                continue
-            g = 2.0 * math.sin((x * 0.05 + y * 0.013) + phase) + rnd.uniform(-1.2, 1.2)
-            px[x, y] = (int(PIVOT + 2 + g), int(PIVOT + g), int(PIVOT - 2 + g))
+            if ix0 <= x < ix1 and iy0 <= y < iy1: continue
+            px[x, y] = (BASE[0] + rnd.randint(-9, 9), BASE[1] + rnd.randint(-9, 9), BASE[2] + rnd.choice((-1, 0, 0, 1)))
 
-def hide_text(img, text, pos, size, delta):
-    """把文字以 +delta 色階寫進像素：肉眼幾乎看不見，調高對比後浮現。"""
+def hide_blue(img, text, pos, size, delta=5):
     mask = Image.new('L', img.size, 0)
     ImageDraw.Draw(mask).text(pos, text, font=font(size), fill=255)
-    px = img.load(); mk = mask.load()
-    W, H = img.size
+    px = img.load(); mk = mask.load(); W, H = img.size
     for y in range(H):
         for x in range(W):
             a = mk[x, y]
             if a:
                 r, g, b = px[x, y]
-                k = delta * a / 255
-                px[x, y] = (int(r + k), int(g + k), int(b + k))
+                px[x, y] = (r, g, int(b + delta * a / 255))
 
-def make_record(art):
-    W, H, B = 760, 600, 70
-    img = Image.new('RGB', (W, H))
-    wood_frame(img, (B, B, W - B, H - B), seed=zlib.crc32((art["id"]+"f").encode()))
-    inner = Image.new('RGB', (W - 2 * B, H - 2 * B), (240, 240, 240))
-    studio_bg(inner, (0, 0, inner.width, inner.height), art['palette'])
-    draw_portrait(inner, (50, 30, inner.width - 50, inner.height - 10), art['palette'], art['id'], seed=7)
-    img.paste(inner, (B, B))
-    # 內框陰影線
+def crop_mark(img, x, y):
     d = ImageDraw.Draw(img)
-    d.rectangle([B - 4, B - 4, W - B + 3, H - B + 3], outline=(PIVOT - 18,) * 3, width=4)
-    # 右下角畫框內藏核准紀錄
-    hide_text(img, f"核准公開 V2／確認碼 {art['code']}", (W - 410, H - 54), 28, delta=3)
-    img.save(os.path.join(PRIV, f"{art['id']}-record.png"), optimize=True)
+    d.line([x, y - 26, x, y], fill=(40, 40, 40), width=4); d.line([x - 26, y, x, y], fill=(40, 40, 40), width=4)
 
-def make_practice():
-    W, H, B = 640, 480, 64
+def framed(name, pal, style, hidden, out):
+    W, H, Bd = 900, 700, 84
     img = Image.new('RGB', (W, H))
-    wood_frame(img, (B, B, W - B, H - B), seed=99)
+    channel_frame(img, (Bd, Bd, W - Bd, H - Bd), seed=zlib.crc32(name.encode()))
+    inner = Image.new('RGB', (W - 2 * Bd, H - 2 * Bd), (240, 240, 240))
+    studio_bg(inner, (0, 0, inner.width, inner.height), pal)
+    draw_portrait(inner, (60, 30, inner.width - 60, inner.height - 10), pal, style, seed=7)
+    ImageDraw.Draw(inner).text((18, 12), name, font=font(30), fill=(60, 60, 70))
+    img.paste(inner, (Bd, Bd))
     d = ImageDraw.Draw(img)
-    # 內畫：海港風景
-    d.rectangle([B, B, W - B, H - B], fill=(170, 210, 236))
-    d.rectangle([B, H - B - 120, W - B, H - B], fill=(70, 130, 180))
-    d.ellipse([W - B - 140, B + 30, W - B - 70, B + 100], fill=(255, 214, 102))
-    d.polygon([(B + 80, H - B - 120), (B + 150, H - B - 260), (B + 220, H - B - 120)], fill=(240, 240, 240))
-    d.rectangle([B + 140, H - B - 240, B + 160, H - B - 120], fill=(200, 60, 60))
-    d.rectangle([B - 4, B - 4, W - B + 3, H - B + 3], outline=(PIVOT - 18,) * 3, width=4)
-    hide_text(img, '看右下角', (W // 2 - 64, 12), 34, delta=4)
-    img.save(os.path.join(PUB, 'practice.png'), optimize=True)
+    d.rectangle([Bd - 4, Bd - 4, W - Bd + 3, H - Bd + 3], outline=(70, 60, 60), width=4)
+    crop_mark(img, W - 18, H - 14)
+    hide_blue(img, hidden, (W - 610, H - 60), 26)
+    img.save(out, optimize=True)
 
-for a in arts:
-    make_version(a, 'V1'); make_version(a, 'V2'); make_record(a)
-    print('ok', a['id'], a['file'], a['code'])
-make_practice()
+def preview(v, pal, style, ver, out):
+    W, H = 640, 480
+    img = Image.new('RGB', (W, H), (240, 240, 240))
+    mirror = ['預約確認單', '12/20 (六) 14:30', '星光造型 2 號座', '小林　#A-1129', '（虛構資料）'] if ver == 'V1' else None
+    studio_bg(img, (0, 0, W, H), pal, mirror)
+    draw_portrait(img, (60, 40, W - 60, H - 10), pal, style, seed=zlib.crc32(v['art'].encode()))
+    version_tag(img, ver)
+    ImageDraw.Draw(img).text((W - 150, 20), v['art'], font=font(26), fill=(60, 60, 70))
+    img.save(out, optimize=True)
+
+for f in os.listdir(PRIV):
+    if f.endswith('.png'): os.remove(os.path.join(PRIV, f))
+for i, v in enumerate(arts):
+    pal, style = PALETTES[i % 10], STYLES[i % 10]
+    framed(v['art'], pal, style, v['record'], os.path.join(PRIV, f"{v['id']}-archive.png"))
+    preview(v, pal, style, 'V1', os.path.join(PRIV, f"{v['id']}-v1.png"))
+    preview(v, pal, style, 'V2', os.path.join(PRIV, f"{v['id']}-v2.png"))
+    print('ok', v['id'], v['art'], v['record'])
+for j, name in enumerate(['STAR', 'MOON']):
+    framed(name, PALETTES[(j + 3) % 10], STYLES[(j + 5) % 10], '這張不是你們要找的作品，請回看作品名', os.path.join(PRIV, f'decoy-{name}.png'))
+# 示範用練習圖（公開）
+W, H, Bd = 640, 480, 64
+img = Image.new('RGB', (W, H))
+channel_frame(img, (Bd, Bd, W - Bd, H - Bd), seed=99)
+d = ImageDraw.Draw(img)
+d.rectangle([Bd, Bd, W - Bd, H - Bd], fill=(170, 210, 236)); d.rectangle([Bd, H - Bd - 120, W - Bd, H - Bd], fill=(70, 130, 180))
+d.ellipse([W - Bd - 140, Bd + 30, W - Bd - 70, Bd + 100], fill=(255, 214, 102))
+d.polygon([(Bd + 80, H - Bd - 120), (Bd + 150, H - Bd - 260), (Bd + 220, H - Bd - 120)], fill=(240, 240, 240))
+hide_blue(img, '查看右下角', (W // 2 - 85, 14), 34, delta=6)
+img.save(os.path.join(PUB, 'practice.png'), optimize=True)
 print('practice ok')

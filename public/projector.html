@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>失蹤的明信片｜投影</title>
+<title>色塊人城市｜投影</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/game2.css">
 </head>
 <body>
 <main class="projector">
   <canvas id="city" aria-label="色塊人城市全景"></canvas>
   <header class="proj-top">
-    <div class="station" id="p-station">📍 集合廣場</div>
+    <div class="station" id="p-title">色塊人城市</div>
     <span class="pill" id="p-phase" style="font-size:1.1rem"></span>
     <div class="prog" id="p-prog" role="status" aria-live="polite"></div>
     <span class="conn" id="p-conn"><span class="dot wait"></span></span>
@@ -20,81 +21,47 @@
 </main>
 <script src="/vendor/qrcode.js"></script>
 <script type="module">
-import { $, h, qs, Live } from '/js/common.js';
-import { createCity } from '/js/city.js';
+import { $, h, qs, Live, drawBlockman } from '/js/common.js';
+import { createCity, PLAZA, SPOTS } from '/js/city.js';
 import { renderDemo } from '/js/demo.js';
+import { quoteBubble } from '/js/ui.js';
 
 const code = (qs.get('room') || '').toUpperCase();
 const city = createCity($('#city'), { mode: 'projector' });
-let base = location.origin, panelKey = '';
-fetch('/api/info').then((r) => r.json()).then((info) => {
-  if (info.publicUrl) base = info.publicUrl;
-  else if (/^(localhost|127\.)/.test(location.hostname) && info.lan.length) base = info.lan[0];
-  panelKey = '';
-}).catch(() => { });
-
+let base = location.origin, key = '';
+fetch('/api/info').then((r) => r.json()).then((i) => { if (i.publicUrl) base = i.publicUrl; else if (/^(localhost|127\.)/.test(location.hostname) && i.lan.length) base = i.lan[0]; key = ''; }).catch(() => { });
+const PLACE = { create: -1, A: -1, B: -1, C: -1, D: -1, E: 0, F: 1, G: 2, H: 3, I: 4, post: 4 };
 new Live({ code, role: 'projector' }, {
-  onState: render,
-  onPos: (list) => city.setPositions(list, null),
+  onState: render, onPos: (l) => city.setPositions(l, null),
   onStatus: (st) => { $('#p-conn').innerHTML = `<span class="dot ${st}"></span>`; },
   onFatal: () => { $('#p-panel').innerHTML = '<div class="card">找不到這個房間。</div>'; }
 });
-
 function render(s) {
-  city.setState(s);
-  $('#p-station').textContent = s.station < 0 || s.station > 3 ? `${s.here.icon} ${s.here.name}` : `${s.here.icon} ${s.here.short}｜${s.here.name}`;
-  $('#p-phase').textContent = s.phaseLabel;
-  const pr = s.progress;
-  if (pr && pr.issued) $('#p-prog').textContent = pr.total ? `${pr.solved}／${pr.total} 位觀光客已交旗` : '待加入觀光客';
-  else if (s.phase === 'exit' || s.phase === 'ended') $('#p-prog').textContent = `${s.exitProgress.done}／${s.exitProgress.total} 位領到明信片`;
-  else $('#p-prog').textContent = `${s.onlineCount} 位觀光客已到`;
-
-  const key = `${s.phase}|${s.station}|${s.demoStep}|${(s.labs || []).map((l) => l.count).join()}|${s.phase === 'lobby' || s.phase === 'exit' || s.phase === 'ended' ? JSON.stringify(s.agg) + s.exitProgress.done : ''}|${s.opened.join()}|${s.progress ? s.progress.solved + '/' + s.progress.total : ''}`;
-  if (key === panelKey) return;
-  panelKey = key;
-  const panel = $('#p-panel'); panel.innerHTML = '';
-  requestAnimationFrame(() => city.setInsets(0, 0, panel.childElementCount ? panel.getBoundingClientRect().width + 24 : 0));
-  if (s.phase === 'lobby') {
-    const url = `${base}/?room=${code}`;
-    const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
-    panel.append(h('div', { class: 'card stack' },
-      h('div', { class: 'joinbox' }, h('div', { class: 'qr', html: qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) }),
-        h('div', {}, h('div', {}, '掃描或輸入加入碼'), h('div', { class: 'jcode' }, code), h('div', { class: 'mono', style: { fontSize: '.9em', wordBreak: 'break-all' } }, url))),
-      h('div', {}, '你是來色塊人城市觀光的旅客，你的造型作品被選為明天要公開的城市明信片。'),
-      h('div', { class: 'story' }, '📺 廣場大螢幕跳出私訊（自稱「明信片活動小編」）：「恭喜！你的造型作品獲選登上城市明信片。請把手機收到的登入驗證碼傳給活動小編。」'),
-      h('div', {}, '📻 藝廊館長：「明天要印的照片被偷偷換掉了！你簽名同意的『核准紀錄』在第四站藝廊。跟著導覽員走完四站，每站找回一個線索：① 投遞站代號 → ② 城市地圖 → ③ 作品檔名 → ④ 核准紀錄。」'),
-      aggVotes(s.agg)));
-  } else if (s.phase === 'guide') {
-    const box = h('div'); renderDemo(box, s.station, s.demoStep, s.demoSteps);
-    panel.append(h('div', { class: 'card stack' }, h('div', { class: 'story' }, s.story), box, labBoard(s)));
-  } else if (s.phase === 'task') {
-    panel.append(h('div', { class: 'card stack' }, h('b', { style: { fontSize: '1.2em' } }, `🎯 ${s.here.short} 任務進行中`), h('div', {}, s.here.goal),
-      h('div', { class: 'feedback info' }, `🚪 大門：收到 ${s.progress.solved}／${s.progress.total} 面正確的旗，全員到齊才會開啟。`),
-      labBoard(s),
-      h('div', { class: 'muted' }, '完成的人可以打開「小導遊卡」幫忙同伴：只教方法，不說答案。')));
-  } else if (s.phase === 'opened') {
-    const msg = s.openedMsg;
-    panel.append(h('div', { class: 'card stack' }, h('div', { style: { fontSize: '1.6em', fontWeight: 900 } }, '🚪 門開了！'), h('div', {}, msg)));
-  } else if (s.phase === 'exit' || s.phase === 'ended') {
-    const a = s.agg;
-    panel.append(h('div', { class: 'card stack' }, h('b', { style: { fontSize: '1.3em' } }, s.phase === 'ended' ? '課程結束・全班成果' : '城市出口'),
-      h('div', {}, `已領明信片：${s.exitProgress.done}／${s.exitProgress.total}`),
-      aggVotes(a),
-      h('div', {}, h('b', {}, '出口首次選擇（發文）'), h('div', { class: 'aggs' }, agg('照排程發 V1', a.exitPostFirst.keep), agg('裁切 V1', a.exitPostFirst.crop), agg('改發 V2', a.exitPostFirst.v2))),
-      h('div', {}, h('b', {}, '出口首次選擇（私訊）'), h('div', { class: 'aggs' }, agg('傳驗證碼', a.exitDmFirst.send), agg('說對名字就傳', a.exitDmFirst.name), agg('官方管道查證', a.exitDmFirst.verify))),
-      h('div', { class: 'story' }, '解開訊息，能讓你看見答案。停下來查證，能讓你做對下一步。')));
+  const i = s.seg.index, idx = (k) => s.segments.findIndex((x) => x.key === k);
+  city.setState({ station: PLACE[s.seg.key], phase: s.segPhase, opened: ['E', 'F', 'G', 'H'].map((k) => i > idx(k)), progress: { solved: s.progress.done, total: s.progress.total, issued: true }, screen: [s.seg.place, s.seg.title.split('｜')[0], `${s.progress.done}／${s.progress.total} ${s.progress.unit}`] });
+  $('#p-title').textContent = `${s.seg.actTitle ? s.seg.actTitle + '　' : ''}${s.seg.title}`;
+  $('#p-phase').textContent = s.paused ? '⏸ 暫停' : ['create', 'post'].includes(s.seg.key) ? '個人進行中' : s.segPhase === 'guide' ? '導覽中' : '活動中';
+  $('#p-prog').textContent = `${s.progress.done}／${s.progress.total} ${s.progress.unit}完成`;
+  const k = JSON.stringify([s.seg.index, s.segPhase, s.demoStep, s.progress, s.groupsBoard, !!s.finale, s.paused]);
+  if (k === key) return; key = k;
+  const p = $('#p-panel'); p.innerHTML = '';
+  const card = h('div', { class: 'card stack' }); p.append(card);
+  if (s.seg.key === 'create') {
+    const url = `${base}/?room=${code}`; const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+    card.append(h('div', { class: 'joinbox' }, h('div', { class: 'qr', html: qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) }), h('div', {}, h('div', {}, '掃描或輸入加入碼'), h('div', { class: 'jcode' }, code), h('div', { class: 'mono', style: { fontSize: '.85em', wordBreak: 'break-all' } }, url))),
+      ...s.seg.scene.map((l) => quoteBubble(l.who, l.when, l.say)), h('div', { class: 'muted' }, '不需要真名、照片、帳號或驗證碼。'));
+  } else if (s.finale || s.seg.key === 'post') {
+    card.append(h('b', { style: { fontSize: '1.4em' } }, '🎉 城市創作節開幕了'), h('p', {}, '大螢幕輪播的是作者核准的版本，只出現在授權的範圍。'),
+      ...(s.finale || []).map((f) => { const cv = h('canvas', { width: 360, height: 90 }); const c = cv.getContext('2d'); f.members.forEach((m, j) => drawBlockman(c, 30 + j * 60, 84, 22, m.a, {})); return h('div', { class: 'agg' }, h('b', {}, `${f.name}：${f.art}-V2`), h('div', { class: 'muted' }, `授權範圍：${f.scope}`), cv); }),
+      s.prePost ? h('div', {}, h('b', {}, '全班前後測（答對比例，非個人成績）'), ...s.prePost.map((c) => h('div', {}, `${c.label}：入城 ${c.pre == null ? '—' : Math.round(c.pre * 100) + '%'}（${c.preN} 人）→ 新情境 ${c.post == null ? '—' : Math.round(c.post * 100) + '%'}（${c.postN} 人）`))) : null,
+      h('p', { class: 'quote' }, s.quote));
+  } else {
+    card.append(...s.seg.scene.map((l) => quoteBubble(l.who, l.when, l.say)));
+    if (s.segPhase === 'guide') { const d = h('div'); renderDemo(d, s.seg.key, s.demoStep, s.seg.demo); card.append(d); }
+    else card.append(h('div', { class: 'objective' }, s.seg.objective));
+    card.append(h('div', {}, h('b', {}, '各組進度（不排名）'), h('div', { class: 'aggs' }, (s.groupsBoard || []).map((g) => h('div', { class: 'agg' }, h('b', {}, g.done ? '✅' : '…'), g.name)))));
   }
-}
-function labBoard(s) {
-  return h('div', {}, h('b', {}, '💡 全班恍然大悟'), h('div', { class: 'stack', style: { marginTop: '.4rem' } }, (s.labs || []).map((l) =>
-    h('div', { class: 'agg' }, h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('span', {}, l.title), h('b', { style: { fontSize: '1.2em', display: 'inline' } }, `${l.count} 人`)),
-      l.count >= Math.max(1, Math.ceil(s.playerCount / 2))
-        ? h('div', { class: 'muted', style: { fontSize: '.9em' } }, '💡 ', l.insight)
-        : h('div', { class: 'muted', style: { fontSize: '.9em' } }, '🔒 過半數同學發現後，這裡才會揭曉')))));
-}
-const agg = (label, v) => h('div', { class: 'agg' }, h('b', {}, v), label);
-function aggVotes(a) {
-  return h('div', {}, h('b', {}, '開場投票（彙總）'), h('div', { class: 'aggs' }, agg('會回覆', a.votes.reply), agg('先查證', a.votes.verify), agg('還不確定', a.votes.unsure)));
+  requestAnimationFrame(() => city.setInsets(0, 0, p.getBoundingClientRect().width + 24));
 }
 </script>
 </body>

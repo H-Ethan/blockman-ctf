@@ -7,7 +7,6 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const game = require('./game');
-const bank = require('./bank');
 
 // ───────── 設定 ─────────
 const ROOT = path.join(__dirname, '..');
@@ -36,7 +35,7 @@ let saveTimer = null;
 function loadRooms() {
   try {
     const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-    for (const r of raw.rooms || []) rooms.set(r.code, r);
+    for (const r of raw.rooms || []) if (r.version === 2) rooms.set(r.code, r); // 舊版資料不載入
     console.log(`已載入 ${rooms.size} 個房間`);
   } catch { /* 首次啟動 */ }
 }
@@ -233,18 +232,35 @@ async function handleApi(req, res, url) {
     return send(res, 200, { publicUrl: PUBLIC_URL || null, lan: lanAddresses().map((ip) => `http://${ip}:${PORT}`), port: PORT });
   }
 
-  // 圖片（只發給被分配到該作品的觀光客）
+  // 圖片：依小組進度授權，只發給被分配到該題組的玩家
   if (parts[1] === 'img' && req.method === 'GET') {
     const room = getRoom(q.code);
     const p = authPlayer(room, q.pid, q.token);
+    const g = game.groupOf(room, p);
+    if (!g) throw new game.GameError('還沒有小組', 403);
+    const v = game.variantOf(g);
     const kind = parts[2];
-    if (!['record', 'v1', 'v2'].includes(kind)) throw new game.GameError('找不到圖片', 404);
-    const reached = (room.station === 3 && room.rosters[3]) || room.station > 3;
-    if (!reached) throw new game.GameError('還沒抵達這一站。', 403);
-    const art = bank.ARTWORKS[p.artwork];
-    const file = path.join(PRIVATE_ASSETS, `${art.id}-${kind}.png`);
+    const reachedH = g.evidence.includes('art') && game.isOpen(room, 'H');
+    let file;
+    if (kind === 'archive') {
+      if (!reachedH) throw new game.GameError('還沒取得作品名。', 403);
+      const name = String(q.name || '');
+      if (name === v.art) file = `${v.id}-archive.png`;
+      else if (['STAR', 'MOON'].includes(name)) file = `decoy-${name}.png`;
+      else throw new game.GameError('背包裡沒有這張圖', 404);
+    } else if (kind === 'v1' || kind === 'v2') {
+      if (!reachedH) throw new game.GameError('還沒到藝廊。', 403);
+      file = `${v.id}-${kind}.png`;
+    } else throw new game.GameError('找不到圖片', 404);
     res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600' });
-    return fs.createReadStream(file).on('error', () => res.end()).pipe(res);
+    return fs.createReadStream(path.join(PRIVATE_ASSETS, file)).on('error', () => res.end()).pipe(res);
+  }
+
+  // 教師報告（主持憑證）
+  if (parts[1] === 'report' && req.method === 'GET') {
+    const room = getRoom(q.code);
+    authHost(room, q.token);
+    return send(res, 200, game.report(room));
   }
 
   if (req.method !== 'POST') throw new game.GameError('不支援的方法', 405);
@@ -270,7 +286,7 @@ async function handleApi(req, res, url) {
   if (parts[1] === 'join') {
     const room = getRoom(body.code);
     if (room.mode === 'practice') throw new game.GameError('這是單人試玩房，無法加入。', 403);
-    if (room.phase === 'ended') throw new game.GameError('這堂課已經結束了。', 410);
+    if (room.ended) throw new game.GameError('這堂課已經結束了。', 410);
     // 重新加入：憑可恢復的玩家身分領回原題
     if (body.pid && body.token) {
       const p = authPlayer(room, body.pid, body.token);
@@ -289,9 +305,14 @@ async function handleApi(req, res, url) {
   if (parts[1] === 'host' && parts[2]) {
     const room = getRoom(body.code);
     authHost(room, body.token);
+    if (parts[2] === 'clear') {
+      // 清除房間全部紀錄（不可復原）
+      rooms.delete(room.code);
+      for (const c of clients.get(room.code) || []) { sseSend(c.res, 'cleared', {}); try { c.res.end(); } catch { } }
+      clients.delete(room.code); scheduleSave();
+      return send(res, 200, { ok: true, msg: '房間與學習紀錄已清除' });
+    }
     const r = game.hostAction(room, parts[2], body);
-    room.log.push([Date.now(), parts[2]]);
-    if (room.log.length > 200) room.log.splice(0, 100);
     touch(room);
     return send(res, 200, { ok: true, ...r });
   }
@@ -308,10 +329,11 @@ async function handleApi(req, res, url) {
     }
     if (action === 'avatar') {
       p.avatar = game.sanitizeAvatar(body.avatar);
+      if (body.done) p.avatarDone = true;
       touch(room);
       return send(res, 200, { ok: true });
     }
-    if (action === 'submit' || action === 'warmup') rateLimit(p.id);
+    if (action === 'act' || action === 'hint') rateLimit(p.id, 60, 10000);
     const r = game.playerAction(room, p, action, body);
     touch(room);
     return send(res, 200, r);
@@ -337,7 +359,7 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   loadRooms();
   server.listen(PORT, HOST, () => {
-    console.log(`\n《失蹤的明信片》已啟動：http://localhost:${PORT}`);
+    console.log(`\n《色塊人城市・數位應變小隊》已啟動：http://localhost:${PORT}`);
     for (const u of lanAddresses()) console.log(`  校內其他裝置請用：http://${u}:${PORT}`);
     if (PUBLIC_URL) console.log(`  對外網址：${PUBLIC_URL}`);
     console.log('');

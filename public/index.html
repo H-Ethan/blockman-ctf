@@ -4,124 +4,72 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1d1b33">
-<title>色塊人城市 CTF｜失蹤的明信片</title>
+<title>色塊人城市｜數位應變小隊</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
 <main class="landing">
   <div class="brand">
-    <div class="brand-mark" aria-hidden="true">📮</div>
+    <div class="brand-mark" aria-hidden="true">🛡️</div>
     <div>
-      <h1>失蹤的明信片</h1>
-      <p class="sub">色塊人城市 CTF・跟著導覽員走四站，找回被調換的照片</p>
+      <h1>色塊人城市・數位應變小隊</h1>
+      <p class="sub">城市創作節今晚開幕。一封合作郵件、一則冒充訊息、一張被換掉的明信片——小隊要先調查，再決定。</p>
     </div>
   </div>
-
   <div class="landing-grid">
     <section class="card" aria-labelledby="join-h">
-      <h2 id="join-h">🎒 我是觀光客</h2>
+      <h2 id="join-h">🎒 我是隊員（學生）</h2>
       <form id="join" class="stack">
-        <div class="field">
-          <label for="code">房間加入碼</label>
-          <input class="input mono" id="code" inputmode="numeric" autocomplete="off" placeholder="例如 4821" maxlength="8" required>
-        </div>
-        <div class="field">
-          <label for="nick">暱稱（不用真名）</label>
-          <input class="input" id="nick" maxlength="12" autocomplete="off" placeholder="例如 小藍" required>
-        </div>
-        <div class="avatar-edit">
-          <canvas id="av" width="192" height="240" aria-label="你的色塊人預覽"></canvas>
-          <div>
-            <div class="muted" style="font-size:.85rem">頭</div><div class="swatches" role="radiogroup" aria-label="頭的顏色" data-part="head"></div>
-            <div class="muted" style="font-size:.85rem">身體</div><div class="swatches" role="radiogroup" aria-label="身體的顏色" data-part="body"></div>
-            <div class="muted" style="font-size:.85rem">腳</div><div class="swatches" role="radiogroup" aria-label="腳的顏色" data-part="feet"></div>
-          </div>
-        </div>
-        <p class="muted" style="font-size:.85rem;margin:0">這個遊戲只要暱稱，不會要你輸入帳號、密碼、驗證碼或個資。</p>
+        <div class="field"><label for="code">房間加入碼</label><input class="input mono" id="code" inputmode="numeric" autocomplete="off" placeholder="例如 4821" maxlength="8" required></div>
+        <div class="field"><label for="nick">暱稱（不要用真名）</label><input class="input" id="nick" maxlength="12" autocomplete="off" placeholder="例如 小藍" required></div>
+        <p class="muted" style="font-size:.88rem;margin:0">進城後會先做你的色塊人。這個遊戲不需要英文、程式或電腦經驗，也<b>不會</b>要你輸入真正的帳號、密碼、驗證碼、電話或照片。</p>
         <div class="row"><button class="btn primary big" type="submit">進入城市 →</button></div>
         <div class="feedback" id="join-fb" role="status" aria-live="polite"></div>
       </form>
     </section>
-
     <section class="card stack" aria-labelledby="t-h">
       <h2 id="t-h">🧑‍🏫 我是導覽員（教師）</h2>
-      <p style="margin:0">建立正式房間，會得到學生加入碼、QR Code、投影網址與主持頁。</p>
+      <p style="margin:0">建立正式房間：取得學生加入碼、QR Code、投影網址、主持台與教師報告。</p>
       <div class="row"><button class="btn dark big" id="create">建立正式房間</button></div>
       <div id="resume" class="stack"></div>
       <hr style="border:0;border-top:1px solid var(--line);width:100%">
       <h2 style="margin:0">🧪 單人試玩</h2>
-      <p style="margin:0">一個人從集合走到出口，自己按「下一步」。和正式房間完全分開。</p>
+      <p style="margin:0">一個人兼任所有角色，自己按「下一段」。資料和正式班級完全分開。</p>
       <div class="row"><button class="btn big" id="practice">開始試玩</button></div>
-      <p class="muted" style="margin:0;font-size:.9rem"><a href="/cheatsheet.html">📄 教師上課速查頁</a></p>
+      <p class="muted" style="margin:0;font-size:.9rem"><a href="/guide.html">📄 教師手冊（兩節課流程、台詞、排障）</a>　<a href="/report.html?demo=1">📊 教師報告示範（模擬數據）</a></p>
     </section>
   </div>
 </main>
 <script type="module">
-import { $, h, api, qs, store, drawBlockman } from '/js/common.js';
-
-const PALETTE = {
-  head: ['#ffd166', '#ffadad', '#caffbf', '#9bf6ff', '#ffc6ff', '#fdffb6', '#f4a261', '#e9c46a'],
-  body: ['#4cc9f0', '#f72585', '#7209b7', '#06d6a0', '#ef476f', '#118ab2', '#ff9f1c', '#2b2d42'],
-  feet: ['#3a3a5c', '#264653', '#6d597a', '#9d0208', '#495057', '#023047', '#7f5539', '#000000']
-};
-const avatar = Object.assign({ head: '#ffd166', body: '#4cc9f0', feet: '#3a3a5c' }, store.get('ctf:avatar', {}));
-function drawAv() {
-  const c = $('#av').getContext('2d'); c.clearRect(0, 0, 192, 240);
-  drawBlockman(c, 96, 214, 88, avatar, {});
-}
-document.querySelectorAll('.swatches').forEach((box) => {
-  const part = box.dataset.part;
-  PALETTE[part].forEach((col, i) => {
-    const b = h('button', { type: 'button', class: 'swatch', role: 'radio', style: { background: col }, 'aria-label': `顏色 ${i + 1}`, 'aria-checked': String(avatar[part] === col) });
-    b.onclick = () => { avatar[part] = col; store.set('ctf:avatar', avatar); box.querySelectorAll('button').forEach((x) => x.setAttribute('aria-checked', 'false')); b.setAttribute('aria-checked', 'true'); drawAv(); };
-    box.append(b);
-  });
-});
-drawAv();
-
+import { $, h, api, qs, store } from '/js/common.js';
 const pre = (qs.get('room') || '').toUpperCase();
 if (pre) $('#code').value = pre;
 $('#nick').value = store.get('ctf:nick', '');
 (pre ? $('#nick') : $('#code')).focus();
-
 $('#join').onsubmit = async (e) => {
   e.preventDefault();
   const code = $('#code').value.normalize('NFKC').trim().toUpperCase();
-  const fb = $('#join-fb');
-  fb.className = 'feedback info'; fb.textContent = '加入中…';
+  const fb = $('#join-fb'); fb.className = 'feedback info'; fb.textContent = '加入中…';
   try {
     const old = store.get(`ctf:cred:${code}`);
-    let r;
+    let r = null;
     if (old) { try { r = await api('/api/join', { code, pid: old.id, token: old.token }); } catch { r = null; } }
-    if (!r) r = await api('/api/join', { code, nickname: $('#nick').value, avatar });
-    else await api('/api/player/avatar', { code, pid: r.id, token: r.token, avatar });
-    store.set(`ctf:cred:${code}`, { id: r.id, token: r.token });
-    store.set('ctf:nick', $('#nick').value);
+    if (!r) r = await api('/api/join', { code, nickname: $('#nick').value });
+    store.set(`ctf:cred:${code}`, { id: r.id, token: r.token }); store.set('ctf:nick', $('#nick').value);
     location.href = '/play.html?room=' + encodeURIComponent(code);
   } catch (err) { fb.className = 'feedback no'; fb.textContent = err.message; }
 };
-
 $('#create').onclick = async () => {
-  try {
-    const r = await api('/api/rooms', { mode: 'live' });
-    store.set(`ctf:hostroom:${r.code}`, r.hostToken);
-    store.set('ctf:lasthost', r.code);
-    location.href = `/teacher.html?room=${r.code}`;
-  } catch (e) { alert(e.message); }
+  try { const r = await api('/api/rooms', { mode: 'live' }); store.set(`ctf:hostroom:${r.code}`, r.hostToken); store.set('ctf:lasthost', r.code); location.href = `/teacher.html?room=${r.code}`; }
+  catch (e) { alert(e.message); }
 };
 $('#practice').onclick = async () => {
-  try {
-    const r = await api('/api/rooms', { mode: 'practice', nickname: $('#nick').value || '試玩者', avatar });
-    store.set(`ctf:cred:${r.code}`, { id: r.player.id, token: r.player.token });
-    store.set(`ctf:host:${r.code}`, r.hostToken);
-    location.href = '/play.html?room=' + r.code;
-  } catch (e) { alert(e.message); }
+  try { const r = await api('/api/rooms', { mode: 'practice', nickname: $('#nick').value || '試玩者' }); store.set(`ctf:cred:${r.code}`, { id: r.player.id, token: r.player.token }); store.set(`ctf:host:${r.code}`, r.hostToken); location.href = '/play.html?room=' + r.code; }
+  catch (e) { alert(e.message); }
 };
 const last = store.get('ctf:lasthost');
-if (last && store.get(`ctf:hostroom:${last}`)) {
-  $('#resume').append(h('a', { class: 'btn', href: `/teacher.html?room=${last}` }, `↩ 回到上次的房間 ${last}`));
-}
+if (last && store.get(`ctf:hostroom:${last}`)) $('#resume').append(h('a', { class: 'btn', href: `/teacher.html?room=${last}` }, `↩ 回到上次的房間 ${last}`));
 </script>
 </body>
 </html>
