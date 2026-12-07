@@ -4,72 +4,60 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1d1b33">
-<title>色塊人城市｜數位應變小隊</title>
+<title>色塊人城市・數位應變小隊</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/ui3.css">
 </head>
 <body>
-<main class="landing">
-  <div class="brand">
-    <div class="brand-mark" aria-hidden="true">🛡️</div>
-    <div>
-      <h1>色塊人城市・數位應變小隊</h1>
-      <p class="sub">城市創作節今晚開幕。一封合作郵件、一則冒充訊息、一張被換掉的明信片——小隊要先調查，再決定。</p>
-    </div>
-  </div>
-  <div class="landing-grid">
-    <section class="card" aria-labelledby="join-h">
-      <h2 id="join-h">🎒 我是隊員（學生）</h2>
-      <form id="join" class="stack">
-        <div class="field"><label for="code">房間加入碼</label><input class="input mono" id="code" inputmode="numeric" autocomplete="off" placeholder="例如 4821" maxlength="8" required></div>
-        <div class="field"><label for="nick">暱稱（不要用真名）</label><input class="input" id="nick" maxlength="12" autocomplete="off" placeholder="例如 小藍" required></div>
-        <p class="muted" style="font-size:.88rem;margin:0">進城後會先做你的色塊人。這個遊戲不需要英文、程式或電腦經驗，也<b>不會</b>要你輸入真正的帳號、密碼、驗證碼、電話或照片。</p>
-        <div class="row"><button class="btn primary big" type="submit">進入城市 →</button></div>
-        <div class="feedback" id="join-fb" role="status" aria-live="polite"></div>
-      </form>
-    </section>
-    <section class="card stack" aria-labelledby="t-h">
-      <h2 id="t-h">🧑‍🏫 我是導覽員（教師）</h2>
-      <p style="margin:0">建立正式房間：取得學生加入碼、QR Code、投影網址、主持台與教師報告。</p>
-      <div class="row"><button class="btn dark big" id="create">建立正式房間</button></div>
-      <div id="resume" class="stack"></div>
-      <hr style="border:0;border-top:1px solid var(--line);width:100%">
-      <h2 style="margin:0">🧪 單人試玩</h2>
-      <p style="margin:0">一個人兼任所有角色，自己按「下一段」。資料和正式班級完全分開。</p>
-      <div class="row"><button class="btn big" id="practice">開始試玩</button></div>
-      <p class="muted" style="margin:0;font-size:.9rem"><a href="/guide.html">📄 教師手冊（兩節課流程、台詞、排障）</a>　<a href="/report.html?demo=1">📊 教師報告示範（模擬數據）</a></p>
-    </section>
+<main class="home3">
+  <div class="home3-inner">
+    <canvas id="hero" class="home3-hero" width="360" height="150" aria-hidden="true"></canvas>
+    <h1>色塊人城市・數位應變小隊</h1>
+    <p class="home3-sub">城市創作節今晚開幕。一封合作郵件、一則冒充訊息、一張版本不明的明信片，等你和小隊一起查清楚。</p>
+
+    <form id="join" class="join3 card" aria-labelledby="join-h">
+      <h2 id="join-h" class="sr-only">加入遊戲</h2>
+      <div class="field"><label for="code">1. 房間加入碼</label><input class="input mono big-input" id="code" inputmode="numeric" autocomplete="off" placeholder="老師給的 4 位數字" maxlength="8" required></div>
+      <div class="field"><label for="nick">2. 暱稱（請勿使用真名）</label><input class="input big-input" id="nick" maxlength="12" autocomplete="off" placeholder="例如 小藍" required></div>
+      <button class="btn primary big join3-go" type="submit">進入城市</button>
+      <div class="feedback" id="join-fb" role="status" aria-live="polite"></div>
+      <p class="join3-note">不需要英文、程式或電腦經驗。遊戲不會要求真實密碼、驗證碼、電話或照片。</p>
+    </form>
+
+    <p class="home3-alt"><button type="button" class="linkbtn light" id="practice">沒有加入碼？一個人先試玩</button></p>
+    <footer class="home3-foot"><a href="/teacher" class="teacher-link">教師專用入口</a></footer>
   </div>
 </main>
 <script type="module">
-import { $, h, api, qs, store } from '/js/common.js';
+import { $, api, qs, store, drawBlockman } from '/js/common.js';
+// 首頁小插圖：三個色塊人
+const c = $('#hero').getContext('2d');
+[['#ffd166', '#4cc9f0', '#3a3a5c', 'short'], ['#ffadad', '#f72585', '#264653', 'pony'], ['#caffbf', '#7209b7', '#6d597a', 'cap']].forEach(([head, body, feet, hair], i) =>
+  drawBlockman(c, 90 + i * 90, 140, 40, { head, body, feet, hair, face: 'smile', acc: 'none', pattern: 'none' }, { facing: i === 2 ? -1 : 1 }));
 const pre = (qs.get('room') || '').toUpperCase();
 if (pre) $('#code').value = pre;
 $('#nick').value = store.get('ctf:nick', '');
 (pre ? $('#nick') : $('#code')).focus();
+const fb = $('#join-fb');
 $('#join').onsubmit = async (e) => {
   e.preventDefault();
   const code = $('#code').value.normalize('NFKC').trim().toUpperCase();
-  const fb = $('#join-fb'); fb.className = 'feedback info'; fb.textContent = '加入中…';
+  fb.className = 'feedback info'; fb.textContent = '正在進入城市…';
   try {
     const old = store.get(`ctf:cred:${code}`);
     let r = null;
     if (old) { try { r = await api('/api/join', { code, pid: old.id, token: old.token }); } catch { r = null; } }
     if (!r) r = await api('/api/join', { code, nickname: $('#nick').value });
     store.set(`ctf:cred:${code}`, { id: r.id, token: r.token }); store.set('ctf:nick', $('#nick').value);
-    location.href = '/play.html?room=' + encodeURIComponent(code);
+    location.href = '/play?room=' + encodeURIComponent(code);
   } catch (err) { fb.className = 'feedback no'; fb.textContent = err.message; }
 };
-$('#create').onclick = async () => {
-  try { const r = await api('/api/rooms', { mode: 'live' }); store.set(`ctf:hostroom:${r.code}`, r.hostToken); store.set('ctf:lasthost', r.code); location.href = `/teacher.html?room=${r.code}`; }
-  catch (e) { alert(e.message); }
-};
 $('#practice').onclick = async () => {
-  try { const r = await api('/api/rooms', { mode: 'practice', nickname: $('#nick').value || '試玩者' }); store.set(`ctf:cred:${r.code}`, { id: r.player.id, token: r.player.token }); store.set(`ctf:host:${r.code}`, r.hostToken); location.href = '/play.html?room=' + r.code; }
-  catch (e) { alert(e.message); }
+  fb.className = 'feedback info'; fb.textContent = '正在建立試玩房間…';
+  try { const r = await api('/api/rooms', { mode: 'practice', nickname: $('#nick').value || '試玩者' }); store.set(`ctf:cred:${r.code}`, { id: r.player.id, token: r.player.token }); location.href = '/play?room=' + r.code; }
+  catch (e) { fb.className = 'feedback no'; fb.textContent = e.message; }
 };
-const last = store.get('ctf:lasthost');
-if (last && store.get(`ctf:hostroom:${last}`)) $('#resume').append(h('a', { class: 'btn', href: `/teacher.html?room=${last}` }, `↩ 回到上次的房間 ${last}`));
 </script>
 </body>
 </html>

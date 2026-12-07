@@ -7,6 +7,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/game2.css">
+<link rel="stylesheet" href="/css/ui3.css">
 </head>
 <body>
 <main class="projector">
@@ -34,7 +35,7 @@ const PLACE = { create: -1, A: -1, B: -1, C: -1, D: -1, E: 0, F: 1, G: 2, H: 3, 
 new Live({ code, role: 'projector' }, {
   onState: render, onPos: (l) => city.setPositions(l, null),
   onStatus: (st) => { $('#p-conn').innerHTML = `<span class="dot ${st}"></span>`; },
-  onFatal: () => { $('#p-panel').innerHTML = '<div class="card">找不到這個房間。</div>'; }
+  onFatal: () => { city.clearOthers?.(); $('#p-panel').innerHTML = '<div class="card stack"><h2>投影已停止</h2><p>房間已結束、已清除，或這個瀏覽器沒有主持權限。請回教師主持台重新開啟。</p></div>'; }
 });
 function render(s) {
   const i = s.seg.index, idx = (k) => s.segments.findIndex((x) => x.key === k);
@@ -49,17 +50,17 @@ function render(s) {
   if (s.seg.key === 'create') {
     const url = `${base}/?room=${code}`; const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
     card.append(h('div', { class: 'joinbox' }, h('div', { class: 'qr', html: qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) }), h('div', {}, h('div', {}, '掃描或輸入加入碼'), h('div', { class: 'jcode' }, code), h('div', { class: 'mono', style: { fontSize: '.85em', wordBreak: 'break-all' } }, url))),
-      ...s.seg.scene.map((l) => quoteBubble(l.who, l.when, l.say)), h('div', { class: 'muted' }, '不需要真名、照片、帳號或驗證碼。'));
+      h('p', { style: { fontSize: '1.15em' } }, s.seg.card.text), h('div', { class: 'muted' }, '只要暱稱。不需要真名、照片、帳號或驗證碼。'));
   } else if (s.finale || s.seg.key === 'post') {
     card.append(h('b', { style: { fontSize: '1.4em' } }, '🎉 城市創作節開幕了'), h('p', {}, '大螢幕輪播的是作者核准的版本，只出現在授權的範圍。'),
       ...(s.finale || []).map((f) => { const cv = h('canvas', { width: 360, height: 90 }); const c = cv.getContext('2d'); f.members.forEach((m, j) => drawBlockman(c, 30 + j * 60, 84, 22, m.a, {})); return h('div', { class: 'agg' }, h('b', {}, `${f.name}：${f.art}-V2`), h('div', { class: 'muted' }, `授權範圍：${f.scope}`), cv); }),
       s.prePost ? h('div', {}, h('b', {}, '全班前後測（答對比例，非個人成績）'), ...s.prePost.map((c) => h('div', {}, `${c.label}：入城 ${c.pre == null ? '—' : Math.round(c.pre * 100) + '%'}（${c.preN} 人）→ 新情境 ${c.post == null ? '—' : Math.round(c.post * 100) + '%'}（${c.postN} 人）`))) : null,
       h('p', { class: 'quote' }, s.quote));
   } else {
-    card.append(...s.seg.scene.map((l) => quoteBubble(l.who, l.when, l.say)));
-    if (s.segPhase === 'guide') { const d = h('div'); renderDemo(d, s.seg.key, s.demoStep, s.seg.demo); card.append(d); }
-    else card.append(h('div', { class: 'objective' }, s.seg.objective));
-    card.append(h('div', {}, h('b', {}, '各組進度（不排名）'), h('div', { class: 'aggs' }, (s.groupsBoard || []).map((g) => h('div', { class: 'agg' }, h('b', {}, g.done ? '✅' : '…'), g.name)))));
+    card.append(h('div', { class: 'scene-card' }, h('div', { class: 'sc-time' }, s.seg.card.time), h('div', { class: 'sc-head' }, s.seg.card.head), h('p', {}, s.seg.card.text)));
+    if (s.segPhase === 'guide') { card.append(...s.seg.scene.map((l) => quoteBubble(l.who, l.when, l.say))); const d = h('div'); renderDemo(d, s.seg.key, s.demoStep, s.seg.demo); card.append(d); }
+    else card.append(h('span', { class: 'tag-chip' }, s.seg.tag));
+    card.append(h('div', {}, h('b', {}, '全班進度（只顯示完成與否，不排名）'), h('div', { class: 'aggs' }, (s.groupsBoard || []).map((g) => h('div', { class: 'agg' }, h('b', {}, g.done ? '✅' : '…'), g.name)))));
   }
   requestAnimationFrame(() => city.setInsets(0, 0, p.getBoundingClientRect().width + 24));
 }

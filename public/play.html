@@ -8,43 +8,41 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/game2.css">
+<link rel="stylesheet" href="/css/ui3.css">
 </head>
-<body class="app">
-<header class="topbar" aria-label="狀態列">
-  <div class="tb-title"><span id="tb-act" class="pill"></span> <b id="tb-seg">連線中…</b> <span id="tb-place" class="muted-l"></span></div>
-  <div class="tb-right">
-    <span id="tb-group" class="pill"></span>
-    <span class="conn" id="tb-conn"><span class="dot wait"></span><span class="sr-only">連線中</span></span>
-  </div>
-  <nav class="tabs" aria-label="主要畫面">
-    <button class="tab on" data-tab="desk" aria-current="page">🗂 調查桌</button>
-    <button class="tab" data-tab="city">🗺 城市</button>
-    <button class="tab" data-tab="bag">🎒 背包 <span id="bag-n" class="badge"></span></button>
-    <button class="tab" data-tab="team">👥 小組</button>
-    <button class="tab" data-tab="set" aria-label="設定">⚙️</button>
-  </nav>
+<body class="app play3">
+<header class="topbar3" aria-label="狀態列">
+  <div class="tb3-left"><span id="tb-act" class="tb3-act"></span><b id="tb-task">連線中…</b></div>
+  <div class="tb3-right"><span id="tb-prog" class="tb3-prog"></span><span class="conn" id="tb-conn"><span class="dot wait"></span><span class="sr-only">連線中</span></span></div>
 </header>
 
-<main id="desk" class="desk" tabindex="-1" aria-label="調查桌"></main>
+<div class="layout3" id="layout">
+  <main id="desk" class="desk3" tabindex="-1" aria-label="任務畫面"></main>
+  <aside id="drawer" class="drawer3" hidden aria-labelledby="drawer-title">
+    <div class="drawer-head"><h2 id="drawer-title"></h2><button class="btn small" id="drawer-close">關閉 ✕</button></div>
+    <div id="drawer-body" class="drawer-body"></div>
+    <section id="cityView" class="cityview3" hidden aria-label="城市地圖">
+      <canvas id="city" aria-label="色塊人城市地圖。可用方向鍵或畫面按鈕移動，移動不影響解題。"></canvas>
+      <div class="walk-banner" id="walk"></div>
+      <div class="controls" id="controls">
+        <div class="dpad" role="group" aria-label="移動">
+          <button class="up" data-dir="0,-1" aria-label="往上走">▲</button>
+          <button class="left" data-dir="-1,0" aria-label="往左走">◀</button>
+          <button class="right" data-dir="1,0" aria-label="往右走">▶</button>
+          <button class="down" data-dir="0,1" aria-label="往下走">▼</button>
+        </div>
+      </div>
+      <div class="action-bar"><button class="btn" id="btn-follow">跟上隊伍</button></div>
+    </section>
+  </aside>
+</div>
 
-<section id="cityView" class="cityview" hidden aria-label="城市地圖">
-  <canvas id="city" aria-label="色塊人城市地圖。可用方向鍵或畫面按鈕移動，移動不影響解題。"></canvas>
-  <div class="walk-banner" id="walk"></div>
-  <div class="controls" id="controls">
-    <div class="dpad" role="group" aria-label="移動">
-      <button class="up" data-dir="0,-1" aria-label="往上走">▲</button>
-      <button class="left" data-dir="-1,0" aria-label="往左走">◀</button>
-      <button class="right" data-dir="1,0" aria-label="往右走">▶</button>
-      <button class="down" data-dir="0,1" aria-label="往下走">▼</button>
-    </div>
-  </div>
-  <div class="action-bar"><button class="btn primary" id="btn-follow">🚩 跟上隊伍</button></div>
-</section>
-
-<aside id="drawer" class="drawer" hidden role="dialog" aria-modal="false" aria-labelledby="drawer-title">
-  <div class="drawer-head"><h2 id="drawer-title"></h2><button class="btn small ghost" id="drawer-close">關閉 ✕</button></div>
-  <div id="drawer-body" class="drawer-body"></div>
-</aside>
+<nav class="rail" aria-label="工具">
+  <button class="rail-btn" data-tab="bag" aria-expanded="false"><span aria-hidden="true">🎒</span><span>背包</span><b id="bag-n" class="badge" aria-label=""></b></button>
+  <button class="rail-btn" data-tab="map" aria-expanded="false"><span aria-hidden="true">🗺</span><span>地圖</span></button>
+  <button class="rail-btn" data-tab="team" aria-expanded="false"><span aria-hidden="true">👥</span><span>小組</span></button>
+  <button class="rail-btn" data-tab="set"><span aria-hidden="true">⚙️</span><span>設定</span></button>
+</nav>
 
 <div id="practice-bar" class="practice-bar" hidden></div>
 <div id="overlay-root"></div>

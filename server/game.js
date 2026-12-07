@@ -229,8 +229,10 @@ function playerAction(room, p, action, b) {
 // ───────── 視圖 ─────────
 function segMeta(i, room) {
   const s = K.SEGMENTS[i];
-  return { index: i, key: s.key, act: s.act, lesson: s.lesson, title: s.title, actTitle: s.actTitle || null, place: s.place, objective: s.objective, scene: s.scene, guide: s.guide, demo: s.demo, minutes: s.minutes + (room.extra[s.key] || 0) };
+  // 學生與投影看得到的段落資訊：不含教師台詞、錯誤原因與正式素材說明（那些只在 hostView.script）
+  return { index: i, key: s.key, act: s.act, lesson: s.lesson, title: s.title, actTitle: s.actTitle || null, place: s.place, tag: s.tag, card: s.card, objective: s.objective, scene: s.scene, demo: s.demo, minutes: s.minutes + (room.extra[s.key] || 0) };
 }
+const segTitle = (room) => K.SEGMENTS[room.seg]?.title || '';
 function groupProgress(room, key) {
   const gs = Object.values(room.groups).filter((g) => g.members.length);
   if (key === 'create') {
@@ -313,6 +315,8 @@ function hostView(room, online) {
   const s = K.SEGMENTS[room.seg];
   v.script = { guide: s.guide, demo: s.demo, material: s.material, errors: s.errors, hints: s.hints, summary: s.summary, objective: s.objective, minutes: s.minutes, extra: room.extra[s.key] || 0 };
   v.timer = { segStart: room.segStart, classStart: room.classStart };
+  v.miscInfo = MISCONCEPTIONS;
+  v.prePost = prePostSummary(room);
   v.anonymous = room.anonymous;
   v.groups = Object.values(room.groups).sort((a, b) => a.createdAt - b.createdAt).map((g) => ({
     id: g.id, name: g.name, variant: variantOf(g).id,
@@ -408,6 +412,6 @@ function report(room) {
 }
 
 module.exports = {
-  GameError, newRoom, newPlayer, newGroup, hostAction, playerAction, playerView, projectorView, hostView, publicView, report,
+  GameError, segTitle, newRoom, newPlayer, newGroup, hostAction, playerAction, playerView, projectorView, hostView, publicView, report,
   sanitizeNick, sanitizeAvatar, rand, SEG_KEYS, ACT_KEYS, isOpen, depsOk, gsOf, variantOf, groupOf
 };

@@ -1,7 +1,7 @@
 // 第二幕：E 二進位、F 摩斯＋Base64、G 凱薩、H 隱寫、I 危機簡報
 import { h, sfx, toast, MORSE, morsePretty, playMorse, b64decode, channelContrast, settings } from './common.js';
 import { bindDnD } from './dnd.js';
-import { section, fb, doneMark, btn, caller, chip, zone, scaffold, radioGroup, quoteBubble } from './ui.js';
+import { section, fb, doneMark, btn, caller, chip, zone, scaffold, radioGroup, quoteBubble, stepper, material } from './ui.js';
 
 const PV = [128, 64, 32, 16, 8, 4, 2, 1];
 const A_Z = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -23,31 +23,40 @@ export function renderE(el, act, ctx) {
   L.solo = L.solo || 's1';
   const mine = h('div', { class: 'stack' },
     v.solo ? h('div', { class: 'row' }, h('span', {}, '單人模式：切換你手上的備份 →'), btn('備份一', () => { L.solo = 's1'; ctx.rerender(); }, 'small' + (L.solo === 's1' ? ' primary' : '')), btn('備份二', () => { L.solo = 's2'; ctx.rerender(); }, 'small' + (L.solo === 's2' ? ' primary' : ''))) :
-      h('p', {}, `你手上只有「${v.mySource}」。另一份在隊友手上——要開口問才能補齊！`),
+      h('p', {}, `你手上只有「${v.mySource}」。另一份在隊友手上，要開口問才能補齊。`),
     ...v.mine.map((m, r) => { const key = v.solo ? L.solo : Object.keys(m)[0]; return h('div', {}, h('b', {}, `第 ${r + 1} 排・${key === 's1' ? '備份一' : '備份二'}`), bulbRow(m[key], `第 ${r + 1} 排${key === 's1' ? '備份一' : '備份二'}`)); }));
-  const rows = v.rows.map((row, r) => {
-    const cells = h('div', { class: 'bulbs edit' }, [...row.bits].map((b, c) => h('div', { class: 'bulb-cell' + (row.wrongCells.includes(c) ? ' wrong' : '') },
+  const lit = (row) => PV.filter((_, i) => row.bits[i] === '1');
+  const bitsBody = (row, r) => [
+    h('div', { class: 'bulbs edit' }, [...row.bits].map((b, c) => h('div', { class: 'bulb-cell' + (row.wrongCells.includes(c) ? ' wrong' : '') },
       h('small', {}, PV[c]),
       h('button', { type: 'button', class: 'bulb ' + (b === '1' ? 'on' : ''), 'aria-pressed': String(b === '1'), 'aria-label': `第 ${r + 1} 排位值 ${PV[c]}，${b === '1' ? '亮' : '暗'}`, disabled: row.bitsOk, onclick: () => call('bits' + r, 'toggle', { row: r, cell: c }) }),
-      h('button', { type: 'button', class: 'mini', title: '比對兩份備份這一格', 'aria-label': `比對第 ${r + 1} 排位值 ${PV[c]} 這一格`, onclick: () => call('cmp', 'compare', { row: r, cell: c }) }, '⇄'))));
+      h('button', { type: 'button', class: 'mini', title: '比對兩份備份這一格', 'aria-label': `比對第 ${r + 1} 排位值 ${PV[c]} 這一格`, onclick: () => call('cmp', 'compare', { row: r, cell: c }) }, '⇄')))),
+    h('p', { class: 'tip' }, '「⇄」只告訴你這一格兩份備份「相同」或「不同」。不同時，問隊友那一格是亮還是暗。'), fb(L, 'cmp'),
+    btn('檢查這一排', () => call('bits' + r, 'checkBits', { row: r }), 'primary'), fb(L, 'bits' + r)];
+  const sumBody = (row, r) => {
     L['sum' + r] = L['sum' + r] ?? '';
-    const sumIn = h('input', { class: 'input', inputmode: 'numeric', value: row.sum ?? L['sum' + r], style: { maxWidth: '7em' }, 'aria-label': `第 ${r + 1} 排十進位總和`, oninput: (e) => { L['sum' + r] = e.target.value; } });
-    const lit = PV.filter((_, i) => row.bits[i] === '1');
-    return h('div', { class: 'erow' },
-      h('b', {}, `第 ${r + 1} 排重建燈板`), cells,
-      btn('檢查這一排', () => call('bits' + r, 'checkBits', { row: r }), 'small'), doneMark(row.bitsOk), fb(L, 'bits' + r),
-      row.bitsOk ? h('div', { class: 'stack' },
-        h('div', { class: 'sumline' }, `亮燈的位值：${lit.join(' + ')} = ?`),
-        h('div', { class: 'row' }, sumIn, btn('檢查總和', () => call('sum' + r, 'sum', { row: r, value: L['sum' + r] || row.sum }), 'small'), doneMark(row.sumOk)), fb(L, 'sum' + r),
-        row.sumOk ? h('div', {}, h('div', { class: 'muted' }, '在 ASCII 表點出這個數字對應的字元：'), asciiTable((ch) => call('letter' + r, 'letter', { row: r, ch }), row.letter), doneMark(row.letterOk), fb(L, 'letter' + r)) : null) : null);
+    return [h('div', { class: 'bulbs' }, [...row.bits].map((b, i) => h('div', { class: 'bulb-cell' }, h('small', {}, PV[i]), h('span', { class: 'bulb ' + (b === '1' ? 'on' : '') })))),
+      h('div', { class: 'sumline' }, `亮燈的位值：${lit(row).join(' + ')} = ?`),
+      h('div', { class: 'row' }, h('input', { class: 'input', inputmode: 'numeric', value: row.sum ?? L['sum' + r], style: { maxWidth: '7em' }, 'aria-label': `第 ${r + 1} 排十進位總和`, oninput: (e) => { L['sum' + r] = e.target.value; } }),
+        btn('檢查總和', () => call('sum' + r, 'sum', { row: r, value: L['sum' + r] || row.sum }), 'primary')), fb(L, 'sum' + r)];
+  };
+  const letterBody = (row, r) => [h('div', { class: 'sumline' }, `第 ${r + 1} 排的數字：${row.sum ?? ''}`), asciiTable((ch) => call('letter' + r, 'letter', { row: r, ch }), row.letter), fb(L, 'letter' + r)];
+  const items = [];
+  v.rows.forEach((row, r) => {
+    items.push({ id: 'bits' + r, title: `修好第 ${r + 1} 排燈板`, done: row.bitsOk, fbKey: 'bits' + r, means: '一盞燈只有亮（1）或暗（0）。任一份備份亮的格子，原本就是亮的。',
+      now: `和隊友比對兩份備份，把第 ${r + 1} 排原本亮的燈點亮，再按「檢查這一排」。`, body: bitsBody(row, r) });
+    items.push({ id: 'sum' + r, title: `加總第 ${r + 1} 排的位值`, done: row.sumOk, fbKey: 'sum' + r, means: '二進位每一格有固定位值，亮燈的位值加起來就是這個數字。',
+      now: '只把亮燈上方的位值相加，輸入總和。', body: sumBody(row, r) });
+    items.push({ id: 'letter' + r, title: `查 ASCII：第 ${r + 1} 個字母`, done: row.letterOk, fbKey: 'letter' + r, means: 'ASCII 是一張「數字對應字元」的公開對照表。',
+      now: '在 ASCII 表點出這個數字對應的字母。', body: letterBody(row, r) });
   });
-  const allLetters = v.rows.every((r) => r.letterOk);
-  el.append(
-    section('你手上的受損備份', '📼', mine, h('p', { class: 'muted' }, '每一格下方的「⇄」可以比對：系統只告訴你這一格兩份備份「相同／不同」，不會直接給答案。'), fb(L, 'cmp')),
-    section('1. 重建燈板 → 2. 加總位值 → 3. 查 ASCII', '1', ...rows),
-    allLetters ? section('4. 向隊友解釋：為什麼兩份受損的備份合併後就有用？', '4', h('div', { class: 'choice-list' }, v.explainOpts.map((o) => btn(o.text, () => call('explain', 'explain', { pick: o.id }), v.explain?.pick === o.id ? 'primary' : ''))), doneMark(st.explain), fb(L, 'explain'),
-      st.explain ? h('div', { class: 'reveal-banner' }, `📡 收件區代號：${v.rows.map((r) => r.letter).join('')}　→ 前往郵局訊號台`) : null) : null
-  );
+  items.push({ id: 'explain', title: '向隊友解釋', done: st.explain, fbKey: 'explain', means: '兩份受損的備份各掉了不同的格子，合起來才完整。',
+    now: '選出最好的說法：為什麼兩份受損的備份合併後就有用？',
+    body: [h('div', { class: 'choice-list' }, v.explainOpts.map((o) => btn(o.text, () => call('explain', 'explain', { pick: o.id }), ''))), fb(L, 'explain')] });
+  const needMine = v.rows.some((r) => !r.bitsOk);
+  el.append(material(L, 'mine', v.solo ? '📼 受損備份（單人模式：兩份都在你手上）' : `📼 你手上的受損備份：${v.mySource}`, needMine, mine),
+    stepper(L, items, ctx.rerender),
+    st.explain ? h('div', { class: 'reveal-banner' }, `📡 收件區代號：${v.rows.map((r) => r.letter).join('')}　→ 下一站：郵局訊號台`) : null);
 }
 
 // ───────── 活動 F ─────────
@@ -85,20 +94,27 @@ export function renderF(el, act, ctx) {
   const decoder = h('div', { class: 'decoder', 'data-drop': 'decoder', tabindex: '0', role: 'group', 'aria-label': 'Base64 解碼器，可把信件放到這裡' },
     h('b', {}, '🔓 Base64 解碼器'), ta,
     h('div', { class: 'row' },
-      btn('拆開信封', () => { const r = b64decode(L.b64); if (r.error) { L.fb = L.fb || {}; L.fb.dec = { ok: false, msg: r.error }; L.steps = null; } else { L.steps = r; L.fb = L.fb || {}; L.fb.dec = { ok: true, msg: `轉換前：${L.b64.trim()}　→　轉換後：${r.text}` }; } ctx.rerender(); }, 'primary'),
+      btn('拆開信封', () => { const r = b64decode(L.b64); if (r.error) { L.fb = L.fb || {}; L.fb.dec = { ok: false, msg: r.error }; L.steps = null; } else { L.steps = r; L.fb = L.fb || {}; L.fb.dec = { ok: true, msg: `轉換前：${L.b64.trim()}　→　轉換後：${r.text}` }; } ctx.rerender(); }, L.steps ? '' : 'primary'),
       btn('複製結果', async () => { if (!L.steps) return; try { await navigator.clipboard.writeText(L.steps.text); toast('已複製'); } catch { toast('無法自動複製，請手動選取'); } }, 'small'),
       btn('復原', () => { L.b64 = v.opened?.letter || ''; L.steps = null; ctx.rerender(); }, 'small ghost')),
     fb(L, 'dec'), stepsView,
-    L.steps ? btn('把拆開的內容交給郵局', () => call('decode', 'decode', { text: L.steps.text }), 'small') : null, doneMark(st.decode), fb(L, 'decode'));
-  el.append(
-    section('1. 看燈塔，把每一段閃光標成「短」或「長」', '1', h('div', { class: 'beacon-wrap' }, beacon, play),
-      h('p', { class: 'muted' }, settings.mute ? '目前靜音：看燈號與下方時間軸。' : '有低音提示，可在設定靜音。時間軸上的長條寬度代表閃光長短。'), strip,
-      btn('送出標記', () => call('tags', 'tag', { tags: L.tags.join('') })), doneMark(st.tags), fb(L, 'tags')),
-    section('2. 查摩斯表，打開正確的信箱', '2', table, h('div', { class: 'zone-title' }, `📮 ${v.zone} 收件區`), boxes, doneMark(st.box), fb(L, 'box'),
-      v.slips.length ? h('div', { class: 'slips' }, v.slips.map((s) => h('div', { class: 'slip' }, s))) : null),
-    v.opened ? section('3. 拆開數位信件', '3', h('div', { class: 'row' }, h('div', { class: 'letter-env', 'data-drag': 'letter', tabindex: '0', role: 'button', 'aria-label': '數位信件，可拖到解碼器' }, '✉️ ', h('code', {}, v.opened.letter)), h('span', { class: 'muted' }, '← 拖進解碼器（或點信件，再點解碼器）')), decoder) : null,
-    st.decode ? section('4. 想一想：Base64 是加密嗎？', '4', h('div', { class: 'choice-list' }, v.qOpts.map((q) => btn(q.text, () => call('q', 'q', { pick: q.id }), v.q?.pick === q.id ? 'primary' : ''))), doneMark(st.b64q), fb(L, 'q')) : null
-  );
+    L.steps ? btn('把拆開的內容交給郵局', () => call('decode', 'decode', { text: L.steps.text }), 'primary') : null, fb(L, 'decode'));
+  el.append(stepper(L, [
+    { id: 'tags', title: '標記燈塔訊號', done: st.tags, fbKey: 'tags', means: '摩斯碼用「短、長」的組合代表字母。',
+      now: L.played ? '把每一段閃光標成「短」或「長」，再按「送出標記」。' : '先按「播放燈塔訊號」，看清楚每一段閃光。',
+      body: [h('div', { class: 'beacon-wrap' }, beacon, play),
+        h('p', { class: 'tip' }, settings.mute ? '目前靜音：看燈號與下方時間軸。' : '有低音提示，可在設定靜音。時間軸上長條的寬度代表閃光長短。'), strip,
+        btn('送出標記', () => call('tags', 'tag', { tags: L.tags.join('') }), L.played ? 'primary' : ''), fb(L, 'tags')] },
+    { id: 'box', title: '打開正確的信箱', done: st.box, fbKey: 'box', means: '查表就能把訊號換回字母：規則公開，誰都能讀。',
+      now: `在摩斯表找到和你標記相同的組合，打開 ${v.zone} 收件區的那個信箱。`,
+      body: [table, h('div', { class: 'zone-title' }, `📮 ${v.zone} 收件區`), boxes, fb(L, 'box'),
+        v.slips.length ? h('div', { class: 'slips' }, v.slips.map((x) => h('div', { class: 'slip' }, x))) : null] },
+    { id: 'decode', title: '拆開數位信件', done: st.decode, fbKey: 'decode', means: 'Base64 把資料換成 64 種字元方便傳送；照公開規則就能還原。',
+      now: '把信件拖進 Base64 解碼器，按「拆開信封」，再把結果交給郵局。',
+      body: v.opened ? [h('div', { class: 'row' }, h('div', { class: 'letter-env', 'data-drag': 'letter', tabindex: '0', role: 'button', 'aria-label': '數位信件，可拖到解碼器' }, '✉️ ', h('code', {}, v.opened.letter)), h('span', { class: 'muted' }, '← 拖進解碼器（或點信件，再點解碼器）')), decoder] : [] },
+    { id: 'b64q', title: '想一想：Base64 是加密嗎？', done: st.b64q, fbKey: 'q', means: '沒有金鑰、規則公開，所以 Base64 只是換寫法，不是保密。',
+      now: '選出你認為正確的說法。', body: [h('div', { class: 'choice-list' }, v.qOpts.map((q) => btn(q.text, () => call('q', 'q', { pick: q.id }), ''))), fb(L, 'q')] }
+  ], ctx.rerender));
 }
 
 // ───────── 活動 G ─────────
@@ -144,15 +160,21 @@ export function renderG(el, act, ctx) {
     h('div', { class: 'disc-wrap' }, wheelSvg(L.k, (nk) => { L.k = nk; ctx.rerender(); })),
     h('div', { class: 'row' }, btn('◀ −1', () => { L.k = (L.k + 25) % 26; ctx.rerender(); }, 'small'), h('b', {}, `位移 ${L.k} 格`), btn('+1 ▶', () => { L.k = (L.k + 1) % 26; ctx.rerender(); }, 'small')),
     h('div', { class: 'row' }, h('span', {}, '原名 → 拓印 的方向：'), btn('往後（字母表後面）', () => { L.dir = 'forward'; ctx.rerender(); }, 'small' + (L.dir === 'forward' ? ' primary' : '')), btn('往回（字母表前面）', () => { L.dir = 'back'; ctx.rerender(); }, 'small' + (L.dir === 'back' ? ' primary' : ''))),
-    btn('設定字母輪', () => call('wheel', 'wheel', { shift: L.k, dir: L.dir }), 'primary', { disabled: !v.pairsOk }), doneMark(st.wheel), fb(L, 'wheel'));
+    btn('設定字母輪', () => call('wheel', 'wheel', { shift: L.k, dir: L.dir }), 'primary', { disabled: !v.pairsOk }), fb(L, 'wheel'));
   L.word = L.word || ['', '', '', ''];
   const inputs = [...v.cabinet].map((c, i) => { const inp = h('input', { maxlength: 1, value: L.word[i], autocapitalize: 'characters', 'aria-label': `密文 ${c} 的原文` }); inp.addEventListener('input', () => { inp.value = inp.value.replace(/[^a-z]/gi, '').slice(-1).toUpperCase(); L.word[i] = inp.value; }); return inp; });
   el.append(
-    section('手上的線索', '🧾', h('div', { class: 'row' }, h('div', { class: 'note-card' }, h('small', {}, '維修單（活動 F）'), h('b', { class: 'mono big' }, v.old)), h('div', { class: 'note-card dark' }, h('small', {}, '舊招牌拓印'), h('b', { class: 'mono big' }, v.rubbing)), h('div', { class: 'note-card' }, h('small', {}, '檔案櫃標籤（密文）'), h('b', { class: 'mono big' }, v.cabinet)))),
-    section('1. 對照板：把原名的字母片放到拓印下面', '1', h('p', { class: 'muted' }, '每組會顯示「往後幾格」。四組都一致，才能確定位移。'), board, pool, btn('核對四組', () => call('pairs', 'checkPairs')), doneMark(st.pairs), fb(L, 'pairs')),
-    section('2. 設定字母輪（外圈＝原文，內圈＝打亂後）', '2', wheel),
-    v.wheelOk ? section('3. 反方向轉，解開檔案櫃', '3', h('p', { class: 'muted' }, '在內圈找到密文字母，讀它對到的外圈字母。'), h('div', { class: 'letter-inputs' }, inputs), btn('送出作品名', () => call('decode', 'decode', { word: L.word.join('') }), 'primary'), doneMark(st.unlock), fb(L, 'decode')) : null
-  );
+    h('div', { class: 'clue-row' }, h('div', { class: 'note-card' }, h('small', {}, '維修單上的原名'), h('b', { class: 'mono big' }, v.old)), h('div', { class: 'note-card dark' }, h('small', {}, '舊招牌拓印'), h('b', { class: 'mono big' }, v.rubbing)), h('div', { class: 'note-card' }, h('small', {}, '檔案櫃標籤（密文）'), h('b', { class: 'mono big' }, v.cabinet))),
+    stepper(L, [
+      { id: 'pairs', title: '排好字母對照板', done: st.pairs, fbKey: 'pairs', means: '原文和密文每組都差一樣的格數，這個格數就是金鑰。',
+        now: '把原名的字母片依序放到拓印字母下面，看每組「往後幾格」是否一致，再按「核對四組」。',
+        body: [board, pool, btn('核對四組', () => call('pairs', 'checkPairs'), 'primary'), fb(L, 'pairs')] },
+      { id: 'wheel', title: '設定字母輪', done: st.wheel, fbKey: 'wheel', means: '凱薩密碼：每個字母都往同一個方向移動固定格數。',
+        now: '把字母輪轉到剛才推出的格數，選對方向，再按「設定字母輪」。', body: [h('p', { class: 'tip' }, '外圈是原文，內圈是打亂後的字母。'), wheel] },
+      { id: 'unlock', title: '反方向解開檔案櫃', done: st.unlock, fbKey: 'decode', means: '知道金鑰就能反向解回原文，所以凱薩密碼不安全。',
+        now: '在內圈找到每個密文字母，讀它對到的外圈字母，填進格子後送出。',
+        body: [h('div', { class: 'letter-inputs' }, inputs), btn('送出作品名', () => call('decode', 'decode', { word: L.word.join('') }), 'primary'), fb(L, 'decode')] }
+    ], ctx.rerender));
 }
 
 // ───────── 活動 H ─────────
@@ -161,8 +183,9 @@ export function renderH(el, act, ctx) {
   const call = (key, op, data) => caller(ctx, L, key, op, data)();
   const picker = h('div', { class: 'archives' }, v.archives.map((n) => h('button', { type: 'button', class: 'archive' + (v.picked === n ? ' on' : ''), onclick: () => call('pick', 'pick', { name: n }), 'aria-label': `封存圖 ${n}` },
     h('img', { src: ctx.img('/api/img/archive', { name: n }), alt: '', loading: 'lazy' }), h('b', {}, n))));
-  el.append(section('1. 從背包選出正確的封存圖', '1', picker, doneMark(st.pick), fb(L, 'pick')));
-  if (!v.pickOk) return;
+  const pickStep = { id: 'pick', title: '選出正確的封存圖', done: st.pick, fbKey: 'pick', means: '封存圖要對應到上一站解出的作品名。',
+    now: '從背包裡的封存圖中，選出和你們解出的作品名相同的那一張。', body: [picker, fb(L, 'pick')] };
+  if (!v.pickOk) { el.append(stepper(L, [pickStep, { id: 'submit', title: '找出隱藏的核准紀錄', done: false, body: [] }, { id: 'explainH', title: '說明該用哪個版本', done: false, body: [] }], ctx.rerender)); return; }
   // 檢視器：放大、平移、通道、對比
   const W = 900, H = 700;
   L.ch = L.ch || 'RGB'; L.k = L.k || 1; L.z = L.z || 1; L.ox = L.ox || 0; L.oy = L.oy || 0;
@@ -207,21 +230,27 @@ export function renderH(el, act, ctx) {
       h('label', { class: 'field' }, h('span', {}, '核准的版本'), h('select', { class: 'input', onchange: (e) => { L.ver = e.target.value; } }, [['', '（選）'], ['V1', 'V1'], ['V2', 'V2']].map(([a, t]) => h('option', { value: a, selected: L.ver === a }, t)))),
       h('label', { class: 'field' }, h('span', {}, '授權範圍'), h('select', { class: 'input', onchange: (e) => { L.scope = e.target.value; } }, h('option', { value: '' }, '（選）'), v.scopes.map((s) => h('option', { value: s, selected: L.scope === s }, s)))),
       h('label', { class: 'field' }, h('span', {}, '簽收碼'), h('input', { class: 'input mono', value: L.code, oninput: (e) => { L.code = e.target.value; }, autocapitalize: 'characters' }))),
-    btn('放進證據板，和發布預覽比較', () => call('submit', 'submit', { version: L.ver, scope: L.scope, code: L.code }), 'primary'), doneMark(st.submit), fb(L, 'submit'));
+    btn('放進證據板', () => call('submit', 'submit', { version: L.ver, scope: L.scope, code: L.code }), 'primary'), fb(L, 'submit'));
   L.sent = L.sent || '';
-  el.append(
-    section('2. 檢查封存圖', '2', h('p', { class: 'story' }, v.cropLog),
+  const viewer = [
+    h('p', { class: 'story' }, v.cropLog),
       h('div', { class: 'tools' }, chBtns, h('div', { class: 'slider-row' }, h('label', { for: 'h-con' }, '◐ 對比'), conR, conOut), h('div', { class: 'slider-row' }, h('label', { for: 'h-zoom' }, '🔍 放大'), zoomR, zOut),
         h('div', { class: 'row' }, btn('移到裁切記號附近', () => { L.z = 1.5; L.ox = W; L.oy = H; draw(); zOut.textContent = '×1.5'; }, 'small'), btn('看全圖', () => { L.z = 1; L.ox = 0; L.oy = 0; draw(); zOut.textContent = '×1'; }, 'small'))),
-      view, explore),
-    section('3. 比較發布預覽', '3', h('p', { class: 'muted' }, `排程：${v.publishPlan}`), h('div', { class: 'versions' },
+      view, explore];
+  el.append(
+    material(L, 'versions', '🖼 V1／V2 發布預覽（比較用）', false, h('p', { class: 'muted' }, `排程：${v.publishPlan}`), h('div', { class: 'versions' },
       h('figure', {}, h('img', { src: ctx.img('/api/img/v1'), alt: `V1 發布預覽：背景有化妝鏡` }), h('figcaption', {}, 'V1（排程中）')),
       h('figure', {}, h('img', { src: ctx.img('/api/img/v2'), alt: 'V2 發布預覽：素面背景' }), h('figcaption', {}, 'V2')))),
-    section('4. 把發現放進證據板', '4', evb),
-    v.submitOk ? section('5. 交給策展人前，用一句話說明', '5', h('div', { class: 'sentence' }, '我認為應使用 V2，因為畫框中的核准紀錄寫 ',
-      h('input', { class: 'input', value: L.sent, oninput: (e) => { L.sent = e.target.value; }, 'aria-label': '核准紀錄寫了什麼', placeholder: '把你讀到的內容寫進來' })),
-      btn('送出說明', () => call('sentence', 'sentence', { text: `我認為應使用 V2，因為畫框中的核准紀錄寫 ${L.sent}` }), 'primary'), doneMark(st.explainH), fb(L, 'sentence')) : null
-  );
+    stepper(L, [pickStep,
+      { id: 'submit', title: '找出隱藏的核准紀錄', done: st.submit, fbKey: 'submit', means: '隱寫術把訊息藏在普通圖片裡；用對工具才看得到。',
+        now: '放大裁切記號附近，切換紅、綠、藍通道並拉高對比，讀出核准紀錄，再填入證據板。',
+        body: [...viewer, h('h4', {}, '證據板'), evb] },
+      { id: 'explainH', title: '說明該用哪個版本', done: st.explainH, fbKey: 'sentence', means: '找到訊息還要讀懂它：版本、範圍、簽收碼缺一不可。',
+        now: '把你讀到的核准紀錄寫進句子，交給策展人。',
+        body: [h('div', { class: 'sentence' }, '我認為應使用 V2，因為畫框中的核准紀錄寫 ',
+          h('input', { class: 'input', value: L.sent, oninput: (e) => { L.sent = e.target.value; }, 'aria-label': '核准紀錄寫了什麼', placeholder: '把你讀到的內容寫進來' })),
+          btn('送出說明', () => call('sentence', 'sentence', { text: `我認為應使用 V2，因為畫框中的核准紀錄寫 ${L.sent}` }), 'primary'), fb(L, 'sentence')] }
+    ], ctx.rerender));
 }
 
 // ───────── 活動 I ─────────
@@ -244,16 +273,20 @@ export function renderI(el, act, ctx) {
       h('div', { class: 'zone', 'data-drop': 'out', tabindex: '0', 'aria-label': '撤下區' }, h('div', { class: 'zone-label' }, '🗂 撤下／備用'), h('div', { class: 'zone-body' }, v.pool.map(verChip)))),
     h('fieldset', { class: 'scopes' }, h('legend', {}, '公開範圍（只勾作者核准的）'), v.scopes.map((s) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: v.chosenScopes.includes(s), onchange: (e) => { const set = new Set(v.chosenScopes); e.target.checked ? set.add(s) : set.delete(s); call('pub', 'scopes', { scopes: [...set] }); } }), s))),
     h('label', { class: 'field' }, h('span', {}, '事件備註（給下一班）'), h('textarea', { class: 'input', rows: 2, oninput: (e) => { L.note = e.target.value; }, onchange: () => call('pub', 'note', { text: L.note }) }, L.note)),
-    btn('預覽並發布', async () => { await ctx.call('note', { text: L.note }).catch(() => { }); call('pub', 'publish'); }, 'primary'), doneMark(st.publish), fb(L, 'pub'),
+    btn('預覽並發布', async () => { await ctx.call('note', { text: L.note }).catch(() => { }); call('pub', 'publish'); }, 'primary'), fb(L, 'pub'),
     v.consequences.length ? h('ul', { class: 'consequences' }, v.consequences.map((c) => h('li', {}, c))) : null);
   const facts = h('div', {}, zone('句子', 'pool', ...v.facts.filter((f) => !f.at).map((f) => chip(f.text, `fact:${f.id}`))),
     h('div', { class: 'zones2' }, [['fact', '事實（有證據）'], ['guess', '推測（還沒證據）']].map(([c, t]) => zone(t, c, ...v.facts.filter((f) => f.at === c).map((f) => chip(f.text, `fact:${f.id}`, { wrong: v.wrongFacts.includes(f.id) }))))));
-  el.append(
-    section('1. 發布前檢查三件事', '1', ...checks, btn('完成檢查', () => call('checks', 'checkList')), doneMark(st.checklist), fb(L, 'checks')),
-    section('2. 發布工作台：親手撤下 V1、加入 V2、選範圍、寫備註', '2', work),
-    section('3. 事實板：分清楚事實和推測', '3', facts, btn('檢查事實板', () => call('facts', 'checkFacts')), doneMark(st.facts), fb(L, 'facts')),
-    section('4. 危機簡報（每組一位用 30 秒口頭報告）', '4', scaffold(L, 'brief', v.blanks), btn('提交簡報', () => call('brief', 'brief', { blanks: L.brief }), 'primary'), doneMark(st.brief), fb(L, 'brief'))
-  );
+  el.append(stepper(L, [
+    { id: 'checklist', title: '發布前檢查三件事', done: st.checklist, fbKey: 'checks', means: '分享作品前，先確認版本、授權範圍和有沒有不該公開的個資。',
+      now: '回答三個檢查問題，再按「完成檢查」。', body: [...checks, btn('完成檢查', () => call('checks', 'checkList'), 'primary'), fb(L, 'checks')] },
+    { id: 'publish', title: '在發布工作台做決定', done: st.publish, fbKey: 'pub', means: '只發布作者同意的版本，也只放在同意的範圍。',
+      now: '把 V1 拖到撤下區、V2 拖進發布佇列，只勾作者核准的範圍，寫一句備註，再按「預覽並發布」。', body: [work] },
+    { id: 'facts', title: '分清楚事實和推測', done: st.facts, fbKey: 'facts', means: '找到版本不同，不等於知道是誰、為什麼換的。',
+      now: '把每個句子拖到「事實」或「推測」，再按「檢查事實板」。', body: [facts, btn('檢查事實板', () => call('facts', 'checkFacts'), 'primary'), fb(L, 'facts')] },
+    { id: 'brief', title: '危機簡報', done: st.brief, fbKey: 'brief', means: '好的簡報說清楚決定、依據，也說出還不知道的事。',
+      now: '照句型寫下簡報，提交後由一位組員用 30 秒口頭報告。', body: [scaffold(L, 'brief', v.blanks), btn('提交簡報', () => call('brief', 'brief', { blanks: L.brief }), 'primary'), fb(L, 'brief')] }
+  ], ctx.rerender));
   if (v.finale) el.append(h('div', { class: 'finale' }, h('div', { class: 'finale-title' }, '🎉 城市創作節開幕了！'),
     h('p', {}, `大螢幕輪播的是作者核准的「${v.finale.art}」V2，只出現在「${v.finale.scope}」。你們的色塊人站在作品旁邊。`),
     h('p', { class: 'quote' }, '看見線索，先查證；看見作品，也尊重作者的同意。')));

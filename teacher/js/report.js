@@ -1,16 +1,15 @@
 // 教師報告：班級概覽、前後測、各活動中間步驟、常見誤區與追問、需要關心的小組、學生清單、回饋
-import { $, h, qs, store, api, toast } from './common.js';
+import { $, h, qs, store, api, toast } from '/js/common.js';
 
 const code = (qs.get('room') || '').toUpperCase();
 const demo = qs.get('demo') === '1', blank = qs.get('blank') === '1';
-const token = store.get(`ctf:hostroom:${code}`);
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
 
 async function load() {
   if (demo) return simulated();
   if (blank) return empty();
-  if (!code || !token) throw new Error('這台裝置沒有這個房間的主持憑證。請從主持台開啟報告。');
-  const r = await fetch(`/api/report?${new URLSearchParams({ code, token })}`);
+  if (!code) throw new Error('請從教師主持台的「看學習情形」開啟報告。');
+  const r = await fetch(`/api/report?${new URLSearchParams({ code })}`, { cache: 'no-store' });
   const j = await r.json(); if (!r.ok) throw new Error(j.error || '讀取失敗');
   return j;
 }
@@ -21,11 +20,11 @@ function render(R) {
   const put = (...xs) => el.append(...xs.flat(Infinity).filter((x) => x != null && x !== false));
   put(
     h('div', { class: 'noprint row', style: { justifyContent: 'space-between' } },
-      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => print() }, '🖨 列印'), h('button', { class: 'btn small', onclick: () => csv(R) }, '⬇ 下載 CSV')),
+      h('div', { class: 'row' }, h('a', { class: 'btn small', href: code ? `/teacher?room=${code}` : '/teacher' }, '← 回主持台'), h('button', { class: 'btn small', onclick: () => print() }, '🖨 列印'), h('button', { class: 'btn small', onclick: () => csv(R) }, '⬇ 下載 CSV')),
       code && !demo && !blank ? h('div', { class: 'row' },
-        h('button', { class: 'btn small', onclick: async () => { await api('/api/host/anonymous', { code, token, on: !R.anonymous }); init(); } }, R.anonymous ? '顯示暱稱' : '改為匿名代號'),
+        h('button', { class: 'btn small', onclick: async () => { await api('/api/host/anonymous', { code, on: !R.anonymous }); init(); } }, R.anonymous ? '顯示暱稱' : '改為匿名代號'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: showText, onchange: (e) => { store.set('ctf:report:showText', e.target.checked); render(R); } }), '顯示學生同意分享的自由文字')) : null),
-    demo ? h('div', { class: 'demo-banner' }, '⚠ 這是「模擬數據示範」，用來說明報告怎麼讀，不是真實教學成果。') : null,
+    demo ? h('div', { class: 'demo-banner' }, '⚠ 模擬資料：這是虛構的示範數據，用來說明報告怎麼讀，不是真實教學成果，也不含任何真實學生。') : null,
     blank ? h('div', { class: 'demo-banner' }, '這是空白報告樣例：課程開始後，數據會出現在對應欄位。') : null,
     h('h1', {}, '教師報告｜色塊人城市・數位應變小隊'),
     h('p', {}, `房間 ${R.room || '—'}｜${R.playerCount} 位學生、${R.groupCount} 組｜產生時間 ${new Date(R.generatedAt).toLocaleString('zh-TW')}${R.anonymous ? '｜匿名模式' : ''}`),
@@ -113,6 +112,6 @@ function simulated() {
 }
 
 async function init() {
-  try { render(await load()); } catch (e) { $('#rep').innerHTML = ''; $('#rep').append(h('h1', {}, '無法產生報告'), h('p', {}, e.message), h('a', { class: 'btn', href: '/report.html?demo=1' }, '看模擬數據示範'), ' ', h('a', { class: 'btn', href: '/report.html?blank=1' }, '看空白樣例')); }
+  try { render(await load()); } catch (e) { $('#rep').innerHTML = ''; $('#rep').append(h('h1', {}, '無法產生報告'), h('p', {}, e.message), h('a', { class: 'btn', href: '/teacher/report?demo=1' }, '看模擬數據示範'), ' ', h('a', { class: 'btn', href: '/teacher/report?blank=1' }, '看空白樣例')); }
 }
 init();

@@ -26,11 +26,13 @@ function start() {
   });
 }
 async function stop() { srv.removeAllListeners('exit'); srv.kill('SIGTERM'); await new Promise((r) => srv.once('exit', r)); }
-async function post(p, b) { const r = await fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, ...(await r.json()) }; }
-function sse(q) {
+async function post(p, b, cookie, ctype = 'application/json') { const r = await fetch(BASE + p, { method: 'POST', headers: { 'content-type': ctype, ...(cookie ? { cookie } : {}) }, body: JSON.stringify(b) }); const out = { status: r.status, ...(await r.json()) }; Object.defineProperty(out, 'setCookie', { value: r.headers.get('set-cookie') }); return out; }
+const cookieOf = (r) => (r.setCookie || '').split(';')[0];
+const get = (p, cookie) => fetch(BASE + p, { redirect: 'manual', headers: cookie ? { cookie } : {} });
+function sse(q, cookie) {
   const ctl = new AbortController(); const c = { state: null, close: () => ctl.abort(), w: [], cleared: false };
   (async () => { try {
-    const r = await fetch(`${BASE}/api/events?${new URLSearchParams(q)}`, { signal: ctl.signal }); c.status = r.status;
+    const r = await fetch(`${BASE}/api/events?${new URLSearchParams(q)}`, { signal: ctl.signal, headers: cookie ? { cookie } : {} }); c.status = r.status;
     const dec = new TextDecoder(); let buf = '';
     for await (const ch of r.body) { buf += dec.decode(ch, { stream: true }); let i;
       while ((i = buf.indexOf('\n\n')) >= 0) { const b = buf.slice(0, i); buf = buf.slice(i + 2); const ev = /event: (.*)/.exec(b)?.[1], d = /data: (.*)/.exec(b)?.[1];
@@ -60,10 +62,13 @@ async function main() {
 
   console.log('\n【開房、分組、角色】');
   const room = await post('/api/rooms', { mode: 'live' });
-  const H = (a, b = {}) => post('/api/host/' + a, { code: room.code, token: room.hostToken, ...b });
+  const TC = cookieOf(room);
+  assert.ok(/HttpOnly/.test(room.setCookie) && /SameSite=Strict/.test(room.setCookie) && TC.startsWith('bct_host='));
+  assert.equal(room.hostToken, undefined);
+  const H = (a, b = {}) => post('/api/host/' + a, { code: room.code, ...b }, TC);
   assert.equal((await post('/api/host/start', { code: room.code, token: 'x' })).status, 403);
-  const host = sse({ code: room.code, role: 'host', token: room.hostToken });
-  const proj = sse({ code: room.code, role: 'projector' });
+  const host = sse({ code: room.code, role: 'host' }, TC);
+  const proj = sse({ code: room.code, role: 'projector' }, TC);
   const P = [];
   for (const n of ['甲', '乙', '丙', '丁', '戊']) { const j = await post('/api/join', { code: room.code, nickname: n }); P.push({ ...j, n, es: sse({ code: room.code, role: 'player', pid: j.id, token: j.token }) }); }
   const pc = (p, action, body) => post('/api/player/' + action, { code: room.code, pid: p.id, token: p.token, ...body });
@@ -71,6 +76,41 @@ async function main() {
   assert.equal(hs.groups.length, 2); assert.equal(hs.groups[0].members.length, 4);
   const pj = await proj.until((s) => s.playerCount === 5); assert.equal(pj.groups, undefined);
   ok('教師開房、5 位學生加入，自動依加入順序分組（4＋1）；投影端只讀、不含名單細節；錯誤主持憑證被拒');
+
+  console.log('\n【學生端與教師端分離、權限】');
+  // 主持權限只在 HttpOnly Cookie；學生憑加入碼與自己的身分都不能主持
+  assert.equal((await post('/api/host/start', { code: room.code, pid: P[0].id, token: P[0].token })).status, 403);
+  assert.equal((await post('/api/host/start', { code: room.code }, TC, 'text/plain')).status, 415);
+  for (const u of ['/teacher/report?room=' + room.code, '/teacher/guide', '/teacher/projector?room=' + room.code, '/teacher/js/console.js', '/teacher/js/report.js']) {
+    const r = await get(u); assert.equal(r.status, 403, u); assert.match(await r.text(), /此頁提供教師使用/);
+  }
+  for (const [u, to] of [['/report.html?demo=1', '/teacher/report?demo=1'], ['/guide.html', '/teacher/guide'], ['/teacher.html', '/teacher']]) { const r = await get(u); assert.equal(r.status, 302); assert.equal(r.headers.get('location'), to); }
+  assert.equal((await get('/teacher')).status, 200);
+  assert.equal((await get('/teacher/guide', TC)).status, 200);
+  assert.equal((await get('/teacher/js/console.js', TC)).status, 200);
+  assert.equal((await get(`/api/report?code=${room.code}`)).status, 403);
+  assert.equal((await get(`/api/report?code=${room.code}&token=${encodeURIComponent(TC.split('=')[1])}`)).status, 403);
+  assert.equal((await get(`/api/teacher/key?code=${room.code}`)).status, 403);
+  const noProj = sse({ code: room.code, role: 'projector' }); await sleep(300); assert.equal(noProj.status, 403); noProj.close();
+  const noHost = sse({ code: room.code, role: 'host', token: P[0].token }); await sleep(300); assert.equal(noHost.status, 403); noHost.close();
+  // 學生畫面資料不含教師台詞、錯誤原因、正式素材說明
+  const ps0 = await P[0].es.until((s) => s.seg);
+  assert.equal(ps0.seg.guide, undefined); assert.equal(ps0.script, undefined); assert.ok(ps0.seg.card && ps0.seg.tag);
+  assert.ok(!JSON.stringify(ps0).includes(K.SEGMENTS[1].guide[0]));
+  // 學生端靜態檔案沒有教師手冊、報告或主持控制
+  for (const f of ['index.html', 'play.html', 'js/play.js', 'js/common.js', 'js/acts1.js', 'js/acts2.js', 'js/personal.js', 'js/ui.js']) {
+    const t = fs.readFileSync(path.join(ROOT, 'public', f), 'utf8');
+    assert.ok(!/guide\.html|report\.html|teacher\/report|teacher\/guide|hostToken|\/api\/host\//.test(t), f);
+  }
+  // 換裝置：主持密鑰恢復；錯誤密鑰被拒；登出後原 Cookie 失效
+  const key = (await (await get(`/api/teacher/key?code=${room.code}`, TC)).json()).key;
+  assert.equal((await post('/api/teacher/resume', { code: room.code, key: 'wrong' })).status, 403);
+  const rs = await post('/api/teacher/resume', { code: room.code, key }); const TC2 = cookieOf(rs); assert.ok(rs.ok && TC2 && TC2 !== TC);
+  assert.equal((await post('/api/host/anonymous', { code: room.code, on: false }, TC2)).status, 200);
+  assert.equal((await post('/api/teacher/logout', {}, TC2)).status, 200);
+  assert.equal((await post('/api/host/anonymous', { code: room.code, on: false }, TC2)).status, 403);
+  assert.equal((await get('/teacher/guide', TC2)).status, 403);
+  ok('教師權限在 HttpOnly Cookie：學生身分／錯誤憑證／網址參數都不能主持、讀報告或開投影；教師頁面與程式未登入回「此頁提供教師使用」；學生畫面與檔案不含教師台詞、手冊或報告連結；主持密鑰可換裝置恢復，登出後失效');
   // 教師把戊移到第 1 組 → 改用「重新平均分組」成 3＋2
   await H('regroup', { size: 3 });
   hs = await host.until((s) => s.groups.length === 2 && s.groups[0].members.length === 3);
@@ -256,12 +296,12 @@ async function main() {
   await pc(P[0], 'survey', { kind: 'feedback', answers: { g1: '打電話那段很投入' }, consent: true });
   const pjEnd = await proj.until((s) => s.finale && s.prePost);
   assert.ok(pjEnd.finale.some((f) => f.art === v.art));
-  const rep = await (await fetch(`${BASE}/api/report?code=${room.code}&token=${room.hostToken}`)).json();
+  const rep = await (await get(`/api/report?code=${room.code}`, TC)).json();
   assert.equal(rep.prePost[0].preN, 5); assert.equal(rep.prePost[0].post, 1); assert.equal(rep.prePost[0].improved, 5);
   assert.ok(rep.misconceptions.some((m) => m.name.includes('顯示名稱')));
   assert.ok(rep.acts.find((a) => a.key === 'A').steps.length >= 4);
   assert.equal(rep.consentTexts.length, 1);
-  assert.equal((await fetch(`${BASE}/api/report?code=${room.code}&token=wrong`)).status, 403);
+  assert.equal((await get(`/api/report?code=${room.code}`)).status, 403);
   ok('教師報告：前後測差異與樣本數、各活動中間步驟、誤區與追問句；只收集同意分享的文字；需主持憑證');
 
   // 伺服器重啟後保留
@@ -273,10 +313,13 @@ async function main() {
   ok('伺服器重啟後房間、小組、證據與進度都保留');
   // 試玩房分離
   const pr = await post('/api/rooms', { mode: 'practice', nickname: '試' });
+  assert.equal(pr.hostToken, undefined); assert.ok(!pr.setCookie);
   assert.equal((await post('/api/join', { code: pr.code, nickname: 'x' })).status, 403);
-  ok('單人試玩房與正式房間分離，他人無法加入');
+  assert.equal((await post('/api/player/practice', { code: pr.code, pid: pr.player.id, token: pr.player.token, op: 'next' })).status, 200);
+  assert.equal((await post('/api/player/practice', { code: room.code, pid: gA[0].id, token: gA[0].token, op: 'next' })).status, 403);
+  ok('單人試玩房與正式房間分離，他人無法加入；試玩者能自己推進，正式房間的學生不能');
   // 清除
-  const cl = await post('/api/host/clear', { code: room.code, token: room.hostToken }); assert.ok(cl.ok);
+  const cl = await post('/api/host/clear', { code: room.code }, TC); assert.ok(cl.ok);
   await sleep(200); assert.ok(back.cleared);
   assert.equal((await post('/api/join', { code: room.code, nickname: 'x' })).status, 404);
   back.close();

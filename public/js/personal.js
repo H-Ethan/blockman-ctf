@@ -50,28 +50,40 @@ export function avatarStudio(ctx, onSaved) {
   const swatchRow = (part) => h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': { head: '頭的顏色', body: '身體的顏色', feet: '腳的顏色' }[part] },
     SWATCH[part].map(([c, name, mark]) => h('button', { type: 'button', class: 'swatch', role: 'radio', 'aria-checked': String(av[part] === c), 'aria-label': name, title: name, style: { background: c },
       onclick: () => { av[part] = c; drawPreview(); render(); } }, h('span', { class: 'sw-mark', 'aria-hidden': 'true' }, mark), h('span', { class: 'sw-name' }, name))));
-  const optRow = (key, label) => h('div', { class: 'field' }, h('span', { class: 'lbl' }, label), h('div', { class: 'row', role: 'radiogroup', 'aria-label': label }, OPTS[key].map(([v, t]) => btn(t, () => { av[key] = v; drawPreview(); render(); }, 'small' + (av[key] === v ? ' primary' : ''), { role: 'radio', 'aria-checked': String(av[key] === v) }))));
+  const optRow = (key, label) => h('div', { class: 'field' }, h('span', { class: 'lbl' }, label), h('div', { class: 'row', role: 'radiogroup', 'aria-label': label }, OPTS[key].map(([v, t]) => btn(t, () => { av[key] = v; drawPreview(); render(); }, 'small' + (av[key] === v ? ' on' : ''), { role: 'radio', 'aria-checked': String(av[key] === v) }))));
+  const PARTS = [['head', '頭部'], ['body', '身體'], ['feet', '雙腳']];
+  L.part = L.part || 'head';
   const box = h('div');
+  const padTools = () => h('div', { class: 'pad-wrap' }, pad,
+    h('div', { class: 'row' },
+      h('label', {}, '筆刷 ', h('input', { type: 'range', min: 1, max: 8, value: brush, oninput: (e) => { brush = L.brush = Number(e.target.value); } })),
+      h('input', { type: 'color', value: color, 'aria-label': '筆刷顏色', oninput: (e) => { color = L.pcolor = e.target.value; erase = false; } }),
+      btn(erase ? '改回畫筆' : '橡皮擦', () => { erase = !erase; render(); }, 'small'),
+      btn('撤銷', () => { if (!hist.length) return; redo.push(av.drawing); av.drawing = hist.pop(); restore(av.drawing); drawPreview(); }, 'small'),
+      btn('重做', () => { if (!redo.length) return; hist.push(av.drawing); av.drawing = redo.pop(); restore(av.drawing); drawPreview(); }, 'small'),
+      btn('清除畫布', () => { hist.push(av.drawing); av.drawing = null; restore(null); drawPreview(); }, 'small')));
+  async function finish(useDefault) {
+    if (useDefault) { Object.assign(av, DEFAULT_AVATAR); hist.length = 0; restore(null); drawPreview(); }
+    try { await ctx.saveAvatar(av, true); sfx.ok(); toast(useDefault ? '已使用預設角色' : '角色完成！'); onSaved?.(); } catch (e) { toast(e.message, 'warn'); }
+  }
   function render() {
     box.innerHTML = '';
+    const part = L.part;
+    const panel = h('div', { class: 'studio-panel', role: 'tabpanel', id: 'av-panel', 'aria-labelledby': 'av-tab-' + part },
+      h('p', { class: 'studio-now' }, `選一個${PARTS.find((x) => x[0] === part)[1]}的顏色`),
+      swatchRow(part),
+      part === 'head' ? h('details', { class: 'more', open: L.moreHead || null, ontoggle: (e) => { L.moreHead = e.target.open; } }, h('summary', {}, '更多造型：髮型、表情、配件'), optRow('hair', '髮型'), optRow('face', '表情'), optRow('acc', '配件')) : null,
+      part === 'body' ? h('details', { class: 'more', open: L.moreBody || null, ontoggle: (e) => { L.moreBody = e.target.open; } }, h('summary', {}, '更多造型：身體圖案'), optRow('pattern', '身體圖案')) : null,
+      part === 'body' ? h('details', { class: 'more', open: L.padOpen || null, ontoggle: (e) => { L.padOpen = e.target.open; } }, h('summary', {}, '自由畫圖（選用）：在身體上畫自己的圖案'), padTools()) : null,
+      part !== 'feet' ? btn(`下一步：${PARTS[PARTS.findIndex((x) => x[0] === part) + 1][1]} →`, () => { L.part = PARTS[PARTS.findIndex((x) => x[0] === part) + 1][0]; render(); }, 'quiet') : null);
     box.append(h('div', { class: 'studio' },
-      h('div', { class: 'studio-preview' }, preview, h('p', { class: 'muted' }, '不收集真名、照片、帳號或驗證碼。外觀只存在這個遊戲裡。')),
+      h('div', { class: 'studio-preview' }, preview, h('p', { class: 'muted' }, '只用暱稱和這個角色，不需要真名或照片。')),
       h('div', { class: 'stack' },
-        h('div', {}, h('b', {}, '頭'), swatchRow('head')), h('div', {}, h('b', {}, '身體'), swatchRow('body')), h('div', {}, h('b', {}, '雙腳'), swatchRow('feet')),
-        optRow('hair', '髮型'), optRow('face', '表情'), optRow('acc', '配件'), optRow('pattern', '身體圖案'),
-        h('details', { open: L.padOpen || null, ontoggle: (e) => { L.padOpen = e.target.open; } }, h('summary', {}, '🎨 自由畫布：在身體上畫自己的圖案'),
-          h('div', { class: 'pad-wrap' }, pad,
-            h('div', { class: 'row' },
-              h('label', {}, '筆刷 ', h('input', { type: 'range', min: 1, max: 8, value: brush, oninput: (e) => { brush = L.brush = Number(e.target.value); } })),
-              h('input', { type: 'color', value: color, 'aria-label': '筆刷顏色', oninput: (e) => { color = L.pcolor = e.target.value; erase = false; } }),
-              btn(erase ? '✏️ 改回畫筆' : '🧽 橡皮擦', () => { erase = !erase; render(); }, 'small'),
-              btn('↶ 撤銷', () => { if (!hist.length) return; redo.push(av.drawing); av.drawing = hist.pop(); restore(av.drawing); drawPreview(); }, 'small'),
-              btn('↷ 重做', () => { if (!redo.length) return; hist.push(av.drawing); av.drawing = redo.pop(); restore(av.drawing); drawPreview(); }, 'small'),
-              btn('清除', () => { hist.push(av.drawing); av.drawing = null; restore(null); drawPreview(); }, 'small'),
-              btn('復原預設角色', () => { Object.assign(av, DEFAULT_AVATAR); hist.length = 0; restore(null); drawPreview(); render(); }, 'small ghost')))),
-        h('div', { class: 'row' },
-          btn(ctx.me.avatarDone ? '✓ 已儲存（可再修改）' : '完成角色', async () => { await ctx.saveAvatar(av, true); sfx.ok(); toast('角色已儲存'); onSaved?.(); }, 'primary'),
-          ctx.me.avatarDone ? null : btn('略過，用預設角色', async () => { Object.assign(av, DEFAULT_AVATAR); await ctx.saveAvatar(av, true); onSaved?.(); }, 'ghost')))));
+        h('div', { class: 'seg-tabs', role: 'tablist', 'aria-label': '角色部位' }, PARTS.map(([k, t], i) => h('button', { type: 'button', role: 'tab', id: 'av-tab-' + k, 'aria-selected': String(part === k), 'aria-controls': 'av-panel', class: part === k ? 'on' : '', onclick: () => { L.part = k; render(); } }, `${i + 1} ${t}`))),
+        panel,
+        h('div', { class: 'studio-actions' },
+          btn(ctx.me.avatarDone ? '儲存角色' : '完成角色，進入城市', () => finish(false), 'primary big'),
+          ctx.me.avatarDone ? null : btn('使用預設角色', () => finish(true), 'quiet')))));
     drawPreview();
   }
   render();

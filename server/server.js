@@ -1,4 +1,5 @@
-// 色塊人城市 CTF《失蹤的明信片》伺服器（Node.js 18+，零外部套件）
+// 《色塊人城市・數位應變小隊》伺服器（Node.js 18+，零外部套件）
+// 學生端在 public/；教師端在 teacher/，只發給持有教師工作階段（HttpOnly Cookie）的瀏覽器。
 // 即時通訊：Server-Sent Events（下行）＋ JSON POST（上行），校內網路與手機都穩定。
 'use strict';
 const http = require('http');
@@ -19,6 +20,11 @@ const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL ||
 const ROOM_TTL_H = Number(process.env.ROOM_TTL_HOURS || 24);
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PRIVATE_ASSETS = path.join(ROOT, 'private-assets');
+const TEACHER_DIR = path.join(ROOT, 'teacher');
+// 選用：設定後，建立正式房間需要輸入這組教師通行碼（建議部署到公開網路時設定）
+const TEACHER_PASSCODE = process.env.TEACHER_PASSCODE || '';
+const COOKIE = 'bct_host';
+const SECURE_COOKIE = /^https:/.test(PUBLIC_URL) || process.env.COOKIE_SECURE === '1';
 
 function loadEnv(file) {
   try {
@@ -138,8 +144,39 @@ function getRoom(code) {
   if (!r) throw new game.GameError('找不到這個房間，請確認加入碼。', 404);
   return r;
 }
-function authHost(room, token) {
-  if (!safeEq(token, room.hostToken)) throw new game.GameError('沒有主持權限。', 403);
+// ───────── 教師工作階段 ─────────
+// 瀏覽器只拿到 HttpOnly Cookie（JavaScript 讀不到、不出現在網址）；伺服器只存它的雜湊。
+const sha = (x) => crypto.createHash('sha256').update(String(x)).digest('hex');
+function cookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+  return out;
+}
+const sidOf = (req) => { const v = cookies(req)[COOKIE]; return /^[A-Za-z0-9_-]{30,80}$/.test(v || '') ? v : null; };
+function setSidCookie(res, sid, maxAge = 3 * 86400) {
+  res.setHeader('Set-Cookie', `${COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${SECURE_COOKIE ? '; Secure' : ''}`);
+}
+function hostsRoom(req, room) {
+  const sid = sidOf(req);
+  return !!sid && (room.hostSessions || []).includes(sha(sid));
+}
+function teacherRooms(req) {
+  const sid = sidOf(req); if (!sid) return [];
+  const h = sha(sid);
+  return [...rooms.values()].filter((r) => r.mode === 'live' && (r.hostSessions || []).includes(h));
+}
+function grantHost(req, res, room) {
+  let sid = sidOf(req);
+  if (!sid) sid = crypto.randomBytes(32).toString('base64url');
+  room.hostSessions = [...new Set([...(room.hostSessions || []), sha(sid)])].slice(-8);
+  setSidCookie(res, sid);
+}
+function authHost(req, room) {
+  if (!hostsRoom(req, room)) throw new game.GameError('此功能提供教師使用。請從教師入口登入這個房間。', 403);
+}
+// Cookie 驗證的寫入請求必須是 JSON（擋掉跨站表單送出）
+function requireJson(req) {
+  if (!/^application\/json/i.test(req.headers['content-type'] || '')) throw new game.GameError('請求格式不正確', 415);
 }
 function authPlayer(room, playerId, token) {
   const p = room.players[playerId];
@@ -179,20 +216,45 @@ const MIME = {
   '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json'
 };
-function serveStatic(req, res, pathname) {
-  if (pathname === '/') pathname = '/index.html';
-  const file = path.normalize(path.join(PUBLIC_DIR, decodeURIComponent(pathname)));
-  if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end(); }
+function sendFile(res, file, cache) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('找不到頁面'); }
     const ext = path.extname(file);
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.png' ? 'public, max-age=3600' : 'no-cache',
-      'X-Content-Type-Options': 'nosniff'
+      'Cache-Control': cache || (ext === '.png' ? 'public, max-age=3600' : 'no-cache'),
+      'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin'
     });
     fs.createReadStream(file).pipe(res);
   });
+}
+function teacherOnlyPage(res) {
+  res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(`<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>此頁提供教師使用</title><link rel="stylesheet" href="/css/style.css"></head>
+<body><main class="gate card stack"><h1>此頁提供教師使用</h1><p>請返回學生入口，輸入老師給的房間加入碼。</p><p><a class="btn primary big" href="/">返回學生入口</a></p><p class="muted">老師請從 <a href="/teacher">教師專用入口</a> 建立或恢復房間後再開啟。</p></main></body></html>`);
+}
+// 舊網址改到新位置
+const LEGACY = { '/teacher.html': '/teacher', '/report.html': '/teacher/report', '/guide.html': '/teacher/guide', '/projector.html': '/teacher/projector', '/cheatsheet.html': '/teacher/guide' };
+function serveStatic(req, res, url) {
+  let pathname = url.pathname;
+  if (LEGACY[pathname]) { res.writeHead(302, { Location: LEGACY[pathname] + url.search }); return res.end(); }
+  if (pathname === '/play') pathname = '/play.html';
+  // 教師端：/teacher 是入口（未登入看到建立／恢復房間）；其餘教師頁面與程式需要教師工作階段
+  if (pathname === '/teacher' || pathname === '/teacher/') return sendFile(res, path.join(TEACHER_DIR, 'index.html'), 'no-store');
+  if (pathname.startsWith('/teacher/')) {
+    const ok = teacherRooms(req).length > 0;
+    if (pathname === '/teacher/js/entry.js') return sendFile(res, path.join(TEACHER_DIR, 'js/entry.js'), 'no-store');
+    if (!ok) return teacherOnlyPage(res);
+    let rel = decodeURIComponent(pathname.slice('/teacher/'.length));
+    if (!path.extname(rel)) rel += '.html';
+    const file = path.normalize(path.join(TEACHER_DIR, rel));
+    if (!file.startsWith(TEACHER_DIR + path.sep)) { res.writeHead(403); return res.end(); }
+    return sendFile(res, file, 'no-store');
+  }
+  if (pathname === '/') pathname = '/index.html';
+  const file = path.normalize(path.join(PUBLIC_DIR, decodeURIComponent(pathname)));
+  if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end(); }
+  sendFile(res, file);
 }
 
 // ───────── 路由 ─────────
@@ -205,9 +267,9 @@ async function handleApi(req, res, url) {
     const room = getRoom(q.code);
     const role = q.role;
     let playerId = null;
-    if (role === 'host') authHost(room, q.token);
+    if (role === 'host' || role === 'projector') authHost(req, room);
     else if (role === 'player') playerId = authPlayer(room, q.pid, q.token).id;
-    else if (role !== 'projector') throw new game.GameError('角色不正確');
+    else throw new game.GameError('角色不正確');
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store',
       Connection: 'keep-alive', 'X-Accel-Buffering': 'no'
@@ -256,30 +318,62 @@ async function handleApi(req, res, url) {
     return fs.createReadStream(path.join(PRIVATE_ASSETS, file)).on('error', () => res.end()).pipe(res);
   }
 
-  // 教師報告（主持憑證）
+  // 教師報告（教師工作階段）
   if (parts[1] === 'report' && req.method === 'GET') {
     const room = getRoom(q.code);
-    authHost(room, q.token);
+    authHost(req, room);
     return send(res, 200, game.report(room));
+  }
+  // 教師：目前這個瀏覽器主持的房間
+  if (parts[1] === 'teacher' && parts[2] === 'rooms' && req.method === 'GET') {
+    return send(res, 200, { needPasscode: !!TEACHER_PASSCODE, rooms: teacherRooms(req).map((r) => ({ code: r.code, createdAt: r.createdAt, players: Object.keys(r.players).length, seg: game.segTitle(r), ended: !!r.ended })) });
+  }
+  // 教師：顯示主持密鑰（換裝置恢復房間用）
+  if (parts[1] === 'teacher' && parts[2] === 'key' && req.method === 'GET') {
+    const room = getRoom(q.code); authHost(req, room);
+    return send(res, 200, { key: room.hostToken });
   }
 
   if (req.method !== 'POST') throw new game.GameError('不支援的方法', 405);
   const body = await readBody(req);
 
-  // 建立房間
+  // 建立房間：正式房間只在教師入口建立，主持權限放在 HttpOnly Cookie；試玩房只回傳玩家身分
   if (parts[1] === 'rooms' && parts.length === 2) {
     const mode = body.mode === 'practice' ? 'practice' : 'live';
+    if (mode === 'live') {
+      requireJson(req);
+      rateLimit('create:' + (req.socket.remoteAddress || ''), 10, 60000);
+      if (TEACHER_PASSCODE && !safeEq(String(body.passcode || ''), TEACHER_PASSCODE)) throw new game.GameError('教師通行碼不正確。', 403);
+    }
     const code = newCode(mode);
     const room = game.newRoom(code, mode);
     rooms.set(code, room);
-    const out = { code, hostToken: room.hostToken, mode };
+    const out = { code, mode };
     if (mode === 'practice') {
       const nick = game.sanitizeNick(body.nickname) || '試玩者';
       const p = game.newPlayer(room, nick, body.avatar);
       out.player = { id: p.id, token: p.token };
-    }
+    } else grantHost(req, res, room);
     touch(room);
     return send(res, 200, out);
+  }
+
+  // 教師：用房間加入碼＋主持密鑰恢復主持（換裝置時）
+  if (parts[1] === 'teacher' && parts[2] === 'resume') {
+    requireJson(req);
+    rateLimit('resume:' + (req.socket.remoteAddress || ''), 8, 60000);
+    const room = rooms.get(String(body.code || '').toUpperCase());
+    if (!room || room.mode !== 'live' || !safeEq(String(body.key || '').trim(), room.hostToken)) throw new game.GameError('加入碼或主持密鑰不正確。', 403);
+    grantHost(req, res, room); scheduleSave();
+    return send(res, 200, { ok: true, code: room.code, msg: `已恢復房間 ${room.code} 的主持權限。` });
+  }
+  // 教師：登出（這台瀏覽器不再主持任何房間）
+  if (parts[1] === 'teacher' && parts[2] === 'logout') {
+    requireJson(req);
+    const sid = sidOf(req);
+    if (sid) { const hh = sha(sid); for (const r of rooms.values()) if (r.hostSessions) r.hostSessions = r.hostSessions.filter((x) => x !== hh); scheduleSave(); }
+    setSidCookie(res, '', 0);
+    return send(res, 200, { ok: true, msg: '已登出教師身分。' });
   }
 
   // 加入
@@ -303,8 +397,9 @@ async function handleApi(req, res, url) {
 
   // 教師動作
   if (parts[1] === 'host' && parts[2]) {
+    requireJson(req);
     const room = getRoom(body.code);
-    authHost(room, body.token);
+    authHost(req, room);
     if (parts[2] === 'clear') {
       // 清除房間全部紀錄（不可復原）
       rooms.delete(room.code);
@@ -333,6 +428,15 @@ async function handleApi(req, res, url) {
       touch(room);
       return send(res, 200, { ok: true });
     }
+    if (action === 'practice') {
+      // 單人試玩：玩家自己推進段落（只限試玩房）
+      if (room.mode !== 'practice') throw new game.GameError('此功能提供教師使用。', 403);
+      const op = String(body.op || '');
+      if (!['demo', 'start', 'next'].includes(op)) throw new game.GameError('未知的動作', 404);
+      const r = game.hostAction(room, op, body);
+      touch(room);
+      return send(res, 200, { ok: true, ...r });
+    }
     if (action === 'act' || action === 'hint') rateLimit(p.id, 60, 10000);
     const r = game.playerAction(room, p, action, body);
     touch(room);
@@ -346,7 +450,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname.startsWith('/api/')) await handleApi(req, res, url);
-    else if (req.method === 'GET' || req.method === 'HEAD') serveStatic(req, res, url.pathname);
+    else if (req.method === 'GET' || req.method === 'HEAD') serveStatic(req, res, url);
     else { res.writeHead(405); res.end(); }
   } catch (e) {
     const status = e.status || 500;
