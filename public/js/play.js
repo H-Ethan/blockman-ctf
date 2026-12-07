@@ -70,7 +70,7 @@ function render() {
     else if ((s.phase === 'task' || s.phase === 'opened') && s.task) {
       title = `${s.here.short}｜${s.here.name}`;
       card = stationCard(ctx, s.station, s.task, s);
-      if (s.phase === 'opened') body.append(h('div', { class: 'solved-banner', style: { marginBottom: '.8rem' } }, '🚪 門開了！這是本站回顧，等導覽員帶隊前往下一站。'));
+      if (s.phase === 'opened') body.append(h('div', { class: 'solved-banner', style: { marginBottom: '.8rem' } }, `🚪 全班都交對了，大門打開了！${s.openedMsg}（下面是本站回顧，請等導覽員帶隊出發。）`));
       body.append(card.el);
     } else if (s.phase === 'exit' || (s.phase === 'ended' && s.exit)) {
       title = '城市出口';

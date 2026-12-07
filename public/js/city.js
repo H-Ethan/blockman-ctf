@@ -235,7 +235,7 @@ function drawDynamic(c, s, t, sc) {
   const pr = s?.progress;
   // 城市螢幕文字
   c.fillStyle = '#fff'; c.font = '800 17px "Noto Sans TC",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  const lines = station < 0 ? ['恭喜！作品獲選', '登上城市明信片', '（先查證再回覆）'] : station >= 4 ? ['城市出口', '領取你的明信片', ''] : [`${['①', '②', '③', '④'][station]} ${s.phase === 'guide' ? '導覽中' : '進行中'}`, pr && pr.issued ? (pr.total ? `${pr.solved}／${pr.total} 已交旗` : '待加入') : '請看示範', ''];
+  const lines = station < 0 ? ['📩 新私訊', '恭喜作品獲選明信片！', '請傳驗證碼給小編'] : station >= 4 ? ['城市出口', '領取你的明信片', ''] : [`${['①', '②', '③', '④'][station]} ${s.phase === 'guide' ? '導覽中' : '進行中'}`, pr && pr.issued ? (pr.total ? `${pr.solved}／${pr.total} 已交旗` : '待加入') : '請看示範', ''];
   lines.forEach((ln, i) => c.fillText(ln, PLAZA.x, PLAZA.y - 190 + i * 28));
   // 第一站：街燈依全班進度點亮
   const lit1 = opened[0] ? 8 : station === 0 && pr && pr.total ? Math.floor((pr.solved / pr.total) * 8) : 0;

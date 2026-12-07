@@ -85,7 +85,7 @@ function lab1(ctx, labs, discover) {
       if (v === 90) discover('s1c');
     }
   });
-  return h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, '點燈試試看：招牌會立刻顯示這組燈號代表的數字和字元。'), panel.el);
+  return h('div', { class: 'stack' }, h('p', { class: 'muted', style: { margin: 0 } }, '點下面的燈可以切換亮／暗。左邊的招牌會立刻顯示這組燈號代表的數字和字元。照著上面的挑戰試試看！'), panel.el);
 }
 
 // ───────── 第二站：電報鍵＋Base64 包裝機 ─────────
@@ -161,8 +161,8 @@ function base64Machine(discover) {
 
 function lab2(ctx, labs, discover) {
   return h('div', { class: 'stack' },
-    h('h4', { class: 'lab-sub' }, '📡 電報鍵'), telegraph(discover),
-    h('h4', { class: 'lab-sub' }, '📦 Base64 包裝機'), base64Machine(discover));
+    h('h4', { class: 'lab-sub' }, '📡 電報鍵：自己發摩斯碼'), h('p', { class: 'muted', style: { margin: 0, fontSize: '.88rem' } }, '按住黃色按鈕：短按＝·（點），長按＝－（線）。停約 1 秒，下方就會翻譯成字母。不方便長按的話，可以改按「· 點」「－ 線」。'), telegraph(discover),
+    h('h4', { class: 'lab-sub' }, '📦 Base64 包裝機'), h('p', { class: 'muted', style: { margin: 0, fontSize: '.88rem' } }, '在框裡打字，馬上看到「包裝」後的樣子。按「模式」可以切換成「拆開」，把 Base64 還原成文字。'), base64Machine(discover));
 }
 
 // ───────── 第三站：密碼轉盤＋暴力破解 ─────────
@@ -241,9 +241,9 @@ function lab3(ctx, labs, discover) {
     else { fb.className = 'feedback no'; fb.textContent = `${plain}……這像英文單字嗎？再找找。`; }
   } });
   return h('div', { class: 'stack' },
-    h('h4', { class: 'lab-sub' }, '🌀 密碼轉盤（加密）'), disc.el,
+    h('h4', { class: 'lab-sub' }, '🌀 密碼轉盤：設定金鑰來加密'), h('p', { class: 'muted', style: { margin: 0, fontSize: '.88rem' } }, '轉動轉盤設定金鑰（中間的數字），再在下面輸入英文字，就會看到加密後的結果。'), disc.el,
     h('div', { class: 'field' }, h('label', { for: 'lab-c-in' }, '要加密的字'), input), out,
-    h('h4', { class: 'lab-sub' }, '🔨 暴力破解機'), brute.el);
+    h('h4', { class: 'lab-sub' }, '🔨 暴力破解機：不知道金鑰也能破解？'), h('p', { class: 'muted', style: { margin: 0, fontSize: '.88rem' } }, '輸入一段密文，按下按鈕，機器會把 25 把鑰匙的結果全部列出來。找出唯一看起來像英文單字的那一行，點它。'), brute.el);
 }
 
 // ───────── 第四站：鑑識手電筒＋像素量尺 ─────────
@@ -251,7 +251,7 @@ function lab4(ctx, labs, discover) {
   const W = 640, H = 480, R = 70;
   const cv = h('canvas', { width: W, height: H, class: 'flash-canvas', role: 'img', 'aria-label': '練習畫框照片。移動滑鼠或手指當手電筒；方向鍵也可移動。' });
   const box = h('div', { class: 'viewer flash', tabindex: '0' }, cv);
-  const readout = h('div', { class: 'feedback info', 'aria-live': 'polite' }, '🔦 手電筒模式：在照片上移動，照到的地方會放大顏色差異。');
+  const readout = h('div', { class: 'feedback info', 'aria-live': 'polite' }, '🔦 手電筒模式：在照片上移動滑鼠或手指（鍵盤用方向鍵），照到的地方會把很小的顏色差異放大。沿著畫框照照看！');
   let mode = 'flash', lens = { x: 320, y: 240 }, src = null, proc = null, samples = [];
   const img = new Image();
   img.onload = () => {
@@ -310,7 +310,7 @@ export function labCard(ctx, station, labs, disc) {
   const body = BUILDERS[station](ctx, labs, discover);
   const el = h('section', { class: 'section lab' },
     h('h3', {}, h('span', { class: 'step-no', 'aria-hidden': 'true' }, '🧪'), '實驗室：先玩，再發現'),
-    h('p', { class: 'muted', style: { margin: '0 0 .5rem' } }, '完成挑戰會解鎖「恍然大悟」卡。實驗室不計分，大門只看任務旗。'),
+    h('p', { class: 'muted', style: { margin: '0 0 .5rem' } }, '照下面的挑戰動手試，成功時會跳出「💡 恍然大悟」卡，說明你剛剛發現的原理。實驗室不計分；大門只看任務交的旗子。'),
     list.el, body);
   return { el, update: (d, l) => list.update(d, l) };
 }

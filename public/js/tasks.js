@@ -38,7 +38,7 @@ function flagBlock(ctx, s, { placeholder, prefill } = {}) {
   h('div', { class: 'field' }, h('label', { for: `flag-${s}` }, '你的旗子'), input),
   h('div', { class: 'muted', style: { fontSize: '.85rem' } }, '格式：FLAG{答案}。只打答案、大小寫不同也可以。'),
   h('div', { class: 'row' }, btn), fb);
-  return { el: section('交旗', '✓', form), setFlag: (v) => { input.value = v; d.flag = v; save(); input.focus(); } };
+  return { el: section('交旗：輸入答案，按「交旗」', '✓', form), setFlag: (v) => { input.value = v; d.flag = v; save(); input.focus(); } };
 }
 
 function hintBlock(ctx, task) {
@@ -48,7 +48,7 @@ function hintBlock(ctx, task) {
     try { await ctx.call('hint'); } catch (e) { toast(e.message, 'warn'); }
     btn.disabled = false;
   } }, '💡 需要提示');
-  const el = section('提示', '?', h('div', { class: 'row' }, btn, h('span', { class: 'muted' }, '看提示不扣分')), list);
+  const el = section('卡住了？看提示', '?', h('div', { class: 'row' }, btn, h('span', { class: 'muted' }, '提示共兩層，看提示不扣分')), list);
   function update(t) {
     list.innerHTML = '';
     (t.hints || []).forEach((x) => list.append(h('li', {}, x)));
@@ -131,11 +131,11 @@ function station1(ctx, task) {
   const sign = h('div', { class: 'neon-sign broken', 'aria-live': 'polite' }, '?');
   root.onUpdate = (t) => { if (t.solved) { const L = String.fromCharCode(parseInt(task.pattern, 2)); sign.textContent = L; sign.classList.add('on'); sign.classList.remove('broken'); sign.setAttribute('aria-label', `招牌亮了：${L}`); } };
   root.append(
-    h('div', { class: 'neon-wrap mission' }, sign, h('div', { class: 'muted' }, '港口方向牌（斷電中）——交對旗子，它就會亮起你的投遞站代號。')),
-    section('對照任務卡的亮暗順序', '1', patt),
-    section('調整八盞燈', '2', lamps, match),
-    section('讀出十進位總和', '3', h('div', { class: 'muted', style: { fontSize: '.85rem' } }, '小訣竅：實驗室發現「A=65，字母照順序排」——總和減 64 就是第幾個字母。'), sumLine, h('div', { class: 'row' }, h('label', { for: 's1-sum' }, '總和'), sumInput, checkSum), sumFb),
-    section('在 ASCII 表選字元', '4', h('div', { class: 'muted' }, '上排小字是數值，下排是字元。'), ascii, picked, fillBtn),
+    h('div', { class: 'neon-wrap mission' }, sign, h('div', { class: 'muted' }, '港口方向牌（斷電中）：你交對旗子後，它會亮出你的投遞站代號。')),
+    section('看任務卡：你的燈號（● 亮、○ 暗）', '1', patt),
+    section('點下面的燈，調成和任務卡一模一樣', '2', lamps, match),
+    section('把「亮」的燈上方數字加起來，填入總和', '3', h('div', { class: 'muted', style: { fontSize: '.85rem' } }, '小訣竅：實驗室發現「A=65，字母照順序排」——總和減 64 就是第幾個字母。'), sumLine, h('div', { class: 'row' }, h('label', { for: 's1-sum' }, '總和'), sumInput, checkSum), sumFb),
+    section('在 ASCII 表找到這個數字，點它', '4', h('div', { class: 'muted' }, '每格上排小字是數字，下排是對應的字元。點選後按「把這個字元填進旗子」。'), ascii, picked, fillBtn),
     flag.el
   );
   return root;
@@ -188,11 +188,11 @@ function station2(ctx, task) {
   } }, '🔓 Base64 解碼');
   const useBtn = h('button', { class: 'btn small', type: 'button', hidden: true }, '把結果填進旗子');
   root.append(
-    section('接收燈塔訊號', '1', h('div', { class: 'beacon-wrap' }, beacon, h('div', { class: 'stack', style: { flex: 1 } }, playBtn, pulses)),
+    section('按「播放」，看燈塔閃了幾短幾長', '1', h('div', { class: 'beacon-wrap' }, beacon, h('div', { class: 'stack', style: { flex: 1 } }, playBtn, pulses)),
       h('div', { class: 'row' }, toggleText, h('span', { class: 'muted', style: { fontSize: '.85rem' } }, settings.mute ? '目前靜音，可看燈號或文字版' : '會有低音提示，可在設定靜音')), textVer),
-    section('查摩斯對照表，找出信箱', '2', h('div', { class: 'muted' }, '·（點）＝短，－（線）＝長'), table),
-    section('打開你的信箱', '3', boxes, content, toDecoder),
-    section('Base64 解碼機', '4', h('label', { for: 's2-b64', class: 'sr-only' }, 'Base64 文字'), decodeIn, h('div', { class: 'row' }, decBtn, useBtn), out),
+    section('查摩斯表：這組訊號是哪個字母？那就是你的信箱號碼', '2', h('div', { class: 'muted' }, '·（點）＝短閃，－（線）＝長閃。它應該和第一站你找到的字母一樣。'), table),
+    section('點那一格信箱，看看裡面的內容', '3', boxes, content, h('div', { class: 'muted', style: { fontSize: '.85rem' } }, '看到一串英數字？那是被 Base64 包裝過的訊息。按下面的按鈕送進解碼機。'), toDecoder),
+    section('Base64 解碼機：按「解碼」拆開包裝', '4', h('label', { for: 's2-b64', class: 'sr-only' }, 'Base64 文字'), decodeIn, h('div', { class: 'row' }, decBtn, useBtn), out),
     flag.el
   );
   return root;
@@ -235,12 +235,12 @@ function station3(ctx, task) {
   } }, '組成旗子');
   const brute = bruteForce({ initial: task.cipher, onPick: (k, plain, fb) => { fb.className = 'feedback info'; fb.textContent = `鑰匙 ${k} 解出 ${plain}。這是作品檔名嗎？覺得是就填進下面。`; } });
   root.append(
-    section('比對被打亂的招牌，推出金鑰', '1',
+    section('比對你櫃子上的小招牌，算出金鑰', '1',
       h('div', { class: 'known' }, h('div', {}, h('small', { class: 'muted' }, '招牌原本'), tiles(task.knownPlain)), h('div', { class: 'arrow-big', 'aria-hidden': 'true' }, '→'), h('div', {}, h('small', { class: 'muted' }, '現在顯示'), tiles(task.knownCipher, 'warm'))),
-      h('div', { class: 'row', style: { marginTop: '.6rem' } }, h('label', { for: 's3-key' }, '每個字母往後走了'), keyIn, h('span', {}, '格'), checkKey), keyFb),
-    section('你的檔案櫃密文', '2', tiles(task.cipher), h('p', { class: 'muted', style: { margin: '.4rem 0 0' } }, '在轉盤「內圈」找到密文字母，讀它對到的「外圈」字母，就是原文（往回轉）。')),
-    section('密碼轉盤', '3', disc.el),
-    section('逐字寫下原文', '4', h('div', { class: 'letter-inputs' }, inputs), compose),
+      h('p', { class: 'muted', style: { margin: '.5rem 0 0' } }, '數數看：原本的 S 往後走幾格，才會變成現在的第一個字母？'), h('div', { class: 'row', style: { marginTop: '.4rem' } }, h('label', { for: 's3-key' }, '每個字母往後走了'), keyIn, h('span', {}, '格'), checkKey), keyFb),
+    section('你的作品檔名（已被打亂）', '2', tiles(task.cipher), h('p', { class: 'muted', style: { margin: '.4rem 0 0' } }, '金鑰驗證成功後，轉盤會自動轉好。在轉盤「內圈（深色）」找到每個打亂的字母，它對到的「外圈（淺色）」字母就是原本的字母。')),
+    section('密碼轉盤（外圈＝原文、內圈＝打亂後）', '3', disc.el),
+    section('把還原的字母逐格填入，再按「組成旗子」', '4', h('div', { class: 'letter-inputs' }, inputs), compose),
     h('details', { class: 'section' }, h('summary', { style: { fontWeight: 700, cursor: 'pointer', minHeight: '40px' } }, '🔨 卡住了？用暴力破解機把 25 把鑰匙全試'), brute.el),
     flag.el
   );
@@ -351,11 +351,11 @@ function station4(ctx, task) {
       h('div', { class: 'field' }, h('label', { for: 'ex-zoom' }, '放大'), zoomSel),
       h('div', { class: 'field' }, h('label', { for: 'ex-con' }, '對比'), conSel), exBtn, exOut));
   root.append(
-    section('同一作品的兩個版本', '1', h('div', { class: 'versions' },
+    section('你的作品有兩個版本：哪一張是你同意公開的？', '1', h('div', { class: 'versions' },
       h('figure', {}, h('img', { src: ctx.img(task.images.v1), alt: `作品「${task.theme}」V1 版本` }), h('figcaption', {}, 'V1')),
       h('figure', {}, h('img', { src: ctx.img(task.images.v2), alt: `作品「${task.theme}」V2 版本` }), h('figcaption', {}, 'V2'))),
-      h('p', { class: 'muted', style: { margin: '.5rem 0 0' } }, `作品檔名 ${task.file}。光看版本標示，看不出本人同意哪一版。`)),
-    section('檢查核准紀錄畫框', '2', viewer.el, explore),
+      h('p', { class: 'muted', style: { margin: '.5rem 0 0' } }, `作品檔名 ${task.file}。兩張看起來幾乎一樣，光看照片無法判斷，要找核准紀錄。`)),
+    section('檢查畫框：核准紀錄藏在像素裡', '2', h('p', { class: 'muted', style: { margin: '0 0 .5rem' } }, '方法一：按「🔦 打開鑑識手電筒」，在照片上移動，照到的地方會浮出藏起來的字。方法二：把「對比」滑桿往右推，再放大檢查。找到後讀出「核准公開 V?／確認碼 ??」。'), viewer.el, explore),
     flag.el
   );
   return root;
@@ -364,7 +364,7 @@ function station4(ctx, task) {
 // ───────── 組合：實作卡 ─────────
 export function stationCard(ctx, s, task, state) {
   const root = h('div', { class: 'stack' });
-  root.append(h('div', { class: 'story' }, h('b', {}, `🎯 你的任務：`), state.here.goal));
+  root.append(h('div', { class: 'story' }, h('b', {}, `🎯 你的任務：`), state.here.goal, h('div', { class: 'muted', style: { fontSize: '.85rem', marginTop: '.3rem' } }, '每個人的題目都不一樣，照下面編號一步一步做。全班都交對，大門才會打開。')));
   const solved = solvedBlock();
   root.append(solved.el);
   const body = [station1, station2, station3, station4][s](ctx, task);
@@ -395,13 +395,25 @@ export function lobbyCard(ctx, state) {
     e.preventDefault();
     try { const r = await ctx.call('warmup', { flag: fIn.value }); fFb.className = 'feedback ' + (r.correct ? 'ok' : 'no'); fFb.textContent = r.message; r.correct ? sfx.ok() : sfx.no(); }
     catch (err) { fFb.className = 'feedback no'; fFb.textContent = err.message; }
-  } }, h('div', { class: 'field' }, h('label', { for: 'warm' }, '暖身旗（練習交旗的格式）'), fIn), h('div', { class: 'row' }, h('button', { class: 'btn primary' }, '交暖身旗')), fFb);
+  } }, h('div', { class: 'field' }, h('label', { for: 'warm' }, '暖身旗'), fIn), h('div', { class: 'row' }, h('button', { class: 'btn primary' }, '交暖身旗')), fFb);
+  const clues = [
+    ['💡', '① 霓虹招牌街', '投遞站代號（一個英文字母）'],
+    ['🗼', '② 燈塔郵局', '去藝廊的城市地圖'],
+    ['🌀', '③ 旋轉招牌店', '你的作品檔名'],
+    ['🖼️', '④ 明信片藝廊', '你簽名同意的核准紀錄'],
+    ['📮', '城市出口', '決定發佈哪張照片、回覆私訊、領明信片']
+  ];
   return h('div', { class: 'stack' },
-    section('城市螢幕', '📺', h('p', { class: 'story', style: { margin: 0 } }, '「恭喜！你的造型作品獲選登上城市明信片。請把手機收到的登入驗證碼傳給活動小編。」')),
-    section('對講機', '📻', h('p', { style: { margin: 0 } }, '「預備公開的照片被調換了。核准紀錄留在藝廊，沿途請幫忙找出投遞站、地圖和作品檔案。」')),
-    section('如果是你，會怎麼做？', '1', voteRow, voteFb),
-    section('暖身：交出第一面旗', '2', h('p', { class: 'muted', style: { margin: '0 0 .4rem' } }, '旗子的格式是 FLAG{答案}。這面旗寫的是 GO。暖身旗不計入四站。'), fForm),
-    h('p', { class: 'muted' }, '⏳ 等導覽員開始第一站。可以先用方向鍵或按鈕在廣場走走。'));
+    h('div', { class: 'story-card' }, h('div', { class: 'story-tag' }, '📍 開場'), h('p', {}, '你是來色塊人城市觀光的旅客。你在造型課完成的作品照，被選為城市明信片的照片，明天就要公開印出。')),
+    section('廣場大螢幕跳出一則私訊', '📺',
+      h('div', { class: 'muted', style: { fontSize: '.85rem' } }, '傳訊者：自稱「明信片活動小編」的帳號'),
+      h('p', { class: 'story', style: { margin: '.3rem 0 0' } }, '「恭喜！你的造型作品獲選登上城市明信片。請把手機收到的登入驗證碼傳給活動小編。」')),
+    section('如果這則私訊是傳給你的，你會怎麼做？', '1', h('p', { class: 'muted', style: { margin: '0 0 .4rem', fontSize: '.88rem' } }, '憑直覺選一個。全班只會看到每個選項的人數，不會顯示你的名字。'), voteRow, voteFb),
+    section('導覽員的對講機傳來藝廊館長的聲音', '📻',
+      h('p', { style: { margin: 0, lineHeight: 1.7 } }, '「各位觀光客請注意！明天要印成明信片的照片，被人偷偷換掉了。你本人簽名同意公開的『核准紀錄』，放在第四站明信片藝廊。請跟著導覽員走完四站，每站找回一個線索，最後確認哪一張照片才是你真正同意公開的。」')),
+    section('今天的路線：每站找回一個線索', '🗺', h('ol', { class: 'route' }, clues.map(([i, n, c]) => h('li', {}, h('span', { 'aria-hidden': 'true' }, i), h('b', {}, n), h('span', {}, `→ ${c}`))))),
+    section('練習交旗', '2', h('p', { style: { margin: '0 0 .4rem' } }, '每一站解出答案後，都要用「FLAG{答案}」的格式交出。現在練習一次：在框裡輸入 FLAG{GO}，再按「交暖身旗」。（暖身旗不計分）'), fForm),
+    h('p', { class: 'muted' }, '⏳ 現在要做的事：投票 → 交暖身旗 → 等導覽員按「開始導覽」。空檔可以用方向鍵或畫面按鈕在廣場走走，走動不影響闖關。'));
 }
 
 // ───────── 導覽中：劇情 → 原理 → 同步示範 → 實驗室 ─────────
@@ -411,10 +423,10 @@ export function guideCard(ctx, state, renderDemo) {
   const lab = labCard(ctx, state.station, state.labs, state.me.disc);
   const el = h('div', { class: 'stack' },
     h('div', { class: 'story-card' }, h('div', { class: 'story-tag' }, `${state.here.icon} ${state.here.short}・劇情`), h('p', {}, state.story)),
-    section('原理：它是怎麼運作的？', '📘', h('ol', { class: 'script-lines' }, state.principle.map((x) => h('li', {}, x)))),
-    section('導覽員示範（與投影同步）', '👀', demoBox),
+    section('原理：它是怎麼運作的？（導覽員會講解）', '📘', h('ol', { class: 'script-lines' }, state.principle.map((x) => h('li', {}, x)))),
+    section('導覽員示範：看投影或這裡（畫面會同步）', '👀', demoBox),
     lab.el,
-    h('p', { class: 'muted' }, '⏳ 示範完導覽員會發下你的任務。先在實驗室把挑戰全部解開，任務會輕鬆很多！'));
+    h('p', { class: 'muted' }, '⏳ 接下來：導覽員示範完會按「開始實作」，你的個人任務就會出現在這張卡片上。先把上面的實驗室挑戰完成，解任務會快很多！'));
   return {
     el,
     updateDemo(st) { renderDemo(demoBox, st.station, st.demoStep, st.demoSteps); },
@@ -428,25 +440,25 @@ export function exitCard(ctx, state, onDone) {
   const root = h('div', { class: 'stack' });
   const fb = h('div', { class: 'feedback', role: 'status', 'aria-live': 'polite' });
   if (!ex.postDone) {
-    root.append(h('p', { class: 'story' }, '📮 城市出口：明信片排程即將自動發佈。發佈前，請對照核准紀錄做出決定。'));
-    root.append(section('原排程預覽（即將發佈）', '1', h('img', { class: 'preview-img', src: ctx.img(ex.images.v1), alt: `排程中的作品「${ex.art.theme}」V1：背景有化妝鏡，鏡面反射出一張預約單` }),
-      h('p', { class: 'muted', style: { margin: '.4rem 0 0' } }, '提示：放大看看背景和鏡子。')));
+    root.append(h('div', { class: 'story-card' }, h('div', { class: 'story-tag' }, '📮 城市出口・最後關卡'), h('p', {}, '系統已經排好：明天早上會自動把你的明信片照片發佈到城市官方帳號。可是排程裡放的是 V1——不是你在藝廊找到的核准版本。發佈前，請你做最後決定。')));
+    root.append(section('步驟 1／3：先看看排程中的照片（V1）', '1', h('img', { class: 'preview-img', src: ctx.img(ex.images.v1), alt: `排程中的作品「${ex.art.theme}」V1：背景有化妝鏡，鏡面反射出一張預約單` }),
+      h('p', { class: 'muted', style: { margin: '.4rem 0 0' } }, '仔細看背景的化妝鏡：鏡子裡映出了什麼？')));
     const evidence = h('div', { hidden: true });
     const back = h('button', { class: 'btn small', type: 'button', onclick: () => {
       if (!evidence.childElementCount) evidence.append(stegoViewer(ctx.img('/api/img/record'), { label: '藝廊的核准紀錄畫框照片' }).el);
       evidence.hidden = !evidence.hidden;
-    } }, '🔎 回看藝廊證據');
+    } }, '🔎 回看藝廊證據（核准紀錄）');
     if (ex.postPicked === 'v2') {
       const checks = [['bg', '我檢查過背景，沒有個資或預約資訊'], ['mirror', '我檢查過鏡面與反光，沒有映出資訊']].map(([v, t]) =>
         h('label', { class: 'check' }, h('input', { type: 'checkbox', value: v }), t));
-      root.append(section('發佈前檢查 V2', '2', h('img', { class: 'preview-img', src: ctx.img(ex.images.v2), alt: `作品「${ex.art.theme}」V2：素面背景` }), ...checks,
+      root.append(section('步驟 2／3：發佈前檢查 V2，勾選兩個檢查項目後送出', '2', h('img', { class: 'preview-img', src: ctx.img(ex.images.v2), alt: `作品「${ex.art.theme}」V2：素面背景` }), ...checks,
         h('button', { class: 'btn primary', type: 'button', onclick: async () => {
           const checked = checks.map((c) => c.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
           try { const r = await ctx.call('exit', { step: 'confirmPost', checked }); fb.className = 'feedback ' + (r.correct ? 'ok' : 'no'); fb.textContent = r.message; r.correct ? sfx.ok() : sfx.no(); }
           catch (e) { fb.className = 'feedback no'; fb.textContent = e.message; }
         } }, '送出模擬發文'), fb));
     } else {
-      root.append(section('你的發文決策', '2', h('div', { class: 'choice-list' }, ex.postOptions.map((o) => h('button', { class: 'btn', type: 'button', onclick: async () => {
+      root.append(section('步驟 2／3：你要怎麼發佈？（選錯可以重選）', '2', h('div', { class: 'choice-list' }, ex.postOptions.map((o) => h('button', { class: 'btn', type: 'button', onclick: async () => {
         try { const r = await ctx.call('exit', { step: 'post', choice: o.id }); fb.className = 'feedback ' + (r.correct ? 'ok' : 'no'); fb.textContent = r.message; r.correct ? sfx.ok() : sfx.no(); }
         catch (e) { fb.className = 'feedback no'; fb.textContent = e.message; }
       } }, o.text))), fb, back, evidence));
@@ -454,8 +466,8 @@ export function exitCard(ctx, state, onDone) {
     return root;
   }
   if (!ex.dmDone) {
-    root.append(h('div', { class: 'solved-banner' }, '✓ 發文決策完成'));
-    root.append(section('還記得開場那則私訊嗎？', '3',
+    root.append(h('div', { class: 'solved-banner' }, '✓ 步驟 2 完成：已改發核准的 V2，背景沒有個資。'));
+    root.append(section('步驟 3／3：還記得開場大螢幕上那則私訊嗎？走完全程，你會怎麼回覆？', '3',
       h('p', { class: 'story', style: { margin: '0 0 .6rem' } }, '「恭喜！你的造型作品獲選登上城市明信片。請把手機收到的登入驗證碼傳給活動小編。」'),
       h('div', { class: 'choice-list' }, ex.dmOptions.map((o) => h('button', { class: 'btn', type: 'button', onclick: async () => {
         try { const r = await ctx.call('exit', { step: 'dm', choice: o.id }); fb.className = 'feedback ' + (r.correct ? 'ok' : 'no'); fb.textContent = r.message; r.correct ? sfx.ok() : sfx.no(); }
@@ -469,7 +481,7 @@ export function exitCard(ctx, state, onDone) {
   const dl = h('button', { class: 'btn', type: 'button', onclick: () => {
     const a = document.createElement('a'); a.download = '色塊人城市明信片.png'; a.href = cv.toDataURL('image/png'); a.click();
   } }, '⬇ 下載明信片');
-  root.append(h('div', { class: 'solved-banner' }, '📮 領取明信片！'),
+  root.append(h('div', { class: 'solved-banner' }, '🎉 闖關成功！這是你的城市明信片，可以下載保存。'),
     h('div', { class: 'postcard' }, cv),
     section('今天的三句話', '★', h('ol', { class: 'script-lines' }, ex.recap.map((x) => h('li', {}, x)))),
     h('p', { class: 'story' }, ex.quote), h('div', { class: 'row' }, dl));

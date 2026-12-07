@@ -176,9 +176,9 @@ function playerAction(room, p, action, body) {
     case 'warmup': {
       if (bank.normalizeFlag(body.flag) === 'GO') {
         p.warmup.flag = true;
-        return { ok: true, correct: true, message: '暖身旗正確！等導覽員帶隊出發。' };
+        return { ok: true, correct: true, message: '✓ 暖身旗正確！之後每一站都用這個格式交旗。現在等導覽員帶大家出發。' };
       }
-      return { ok: true, correct: false, message: '還差一步：暖身旗寫在城市螢幕上，格式是 FLAG{GO}。' };
+      return { ok: true, correct: false, message: '還差一步：請輸入 FLAG{GO}——FLAG 加上大括號，裡面寫 GO。' };
     }
     case 'submit': {
       if (s < 0 || s >= NUM_STATIONS || !(room.phase === 'task' || room.phase === 'opened') || !room.rosters[s]) {
@@ -196,7 +196,7 @@ function playerAction(room, p, action, body) {
           message: counted ? '答對了！你的旗已送達。' : '答對了！（你是本站中途加入，導覽員會決定是否列入本站名單）'
         };
       }
-      return { ok: true, correct: false, message: '還差一步，可以打開提示再試一次。錯誤不扣分。' };
+      return { ok: true, correct: false, message: '還差一步！檢查每個步驟，或按下方「💡 需要提示」。答錯不扣分，可以一直重試。' };
     }
     case 'hint': {
       if (s < 0 || s >= NUM_STATIONS || !room.rosters[s]) throw new GameError('實作開始後才能看提示。');
@@ -249,7 +249,7 @@ function exitAction(room, p, body) {
       if (!['keep', 'crop', 'v2'].includes(c)) throw new GameError('請選擇一個發文決策。');
       if (!e.postFirst) e.postFirst = c;
       e.postTries++;
-      if (c === 'v2') { e.postPicked = 'v2'; return { ok: true, correct: true, message: '選擇 V2。發佈前，請檢查背景和反光。' }; }
+      if (c === 'v2') { e.postPicked = 'v2'; return { ok: true, correct: true, message: '✓ 你選了核准的 V2。送出前，請再檢查一次照片的背景和反光。' }; }
       e.postPicked = null;
       return { ok: true, correct: false, message: E.postFeedback[c] };
     }
@@ -257,7 +257,7 @@ function exitAction(room, p, body) {
       if (e.postPicked !== 'v2') throw new GameError('請先選擇要發佈的版本。');
       const items = Array.isArray(body.checked) ? body.checked : [];
       if (!(items.includes('bg') && items.includes('mirror'))) {
-        return { ok: true, correct: false, message: '還差一步：背景和鏡面反光都要檢查過再發佈。' };
+        return { ok: true, correct: false, message: '還差一步：請看過照片後，把「背景」和「鏡面反光」兩個檢查框都勾起來再送出。' };
       }
       e.postDone = true;
       return { ok: true, correct: true, message: '模擬發文已送出：V2 背景乾淨、沒有反光資訊。' };
@@ -280,8 +280,8 @@ function exitAction(room, p, body) {
 
 // ───────── 視圖（只送該角色需要的資料）─────────
 function stationMeta(i) {
-  if (i < 0) return { idx: -1, short: '集合', name: '集合廣場', icon: '📍', goal: '在城市螢幕前集合，聽導覽員說明。' };
-  if (i >= NUM_STATIONS) return { idx: 4, short: '出口', name: '城市出口', icon: '📮', goal: '完成發文決策、回應開場私訊、領取明信片。' };
+  if (i < 0) return { idx: -1, short: '集合', name: '集合廣場', icon: '📍', goal: '在廣場大螢幕前集合，看完開場訊息後投票、交暖身旗，等導覽員出發。' };
+  if (i >= NUM_STATIONS) return { idx: 4, short: '出口', name: '城市出口', icon: '📮', goal: '決定明信片要發佈哪一張、回覆開場那則私訊，完成後領取明信片。' };
   const st = bank.STATIONS[i];
   return { idx: i, short: st.short, name: st.name, icon: st.icon, goal: st.goal, teach: st.teach };
 }
@@ -306,6 +306,7 @@ function publicView(room, online) {
     classHint: s >= 0 && s < NUM_STATIONS ? room.classHint[s] : 0,
     script: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].script : [],
     story: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].story : '',
+    openedMsg: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].openedMsg : '',
     principle: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].principle : [],
     labs: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].labs.map((l) => ({ ...l, count: players.filter((p) => (p.disc || []).includes(l.id)).length })) : [],
     demoSteps: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].demoSteps : [],

@@ -111,7 +111,7 @@ function renderPace() {
   let plan = null, tip = '';
   const st = s.station;
   const extra = (st >= 0 && st < 4 ? s.timer.extra[st] : s.timer.extra[4]) || 0;
-  if (s.phase === 'lobby') { plan = 4; tip = '0–4 分：城市螢幕、對講機、暖身投票、交 FLAG{GO}。'; }
+  if (s.phase === 'lobby') { plan = 4; tip = '0–4 分：念開場（你是誰）→ 大螢幕私訊 → 請大家投票 → 念館長對講機與四個線索 → 練習交 FLAG{GO}。'; }
   if (s.phase === 'guide') { plan = s.plan[st].guide; tip = '逐步按示範步驟，念台詞，問學生「下一步是什麼？」。'; }
   if (s.phase === 'task') { plan = s.plan[st].task + extra; tip = '巡視提示使用多的同學；解完的人可打開小導遊卡幫忙。'; }
   if (s.phase === 'opened') { plan = s.plan[st].wrap; tip = '本站回顧一句話，然後帶隊前往下一站。'; }

@@ -60,8 +60,9 @@ function render(s) {
     panel.append(h('div', { class: 'card stack' },
       h('div', { class: 'joinbox' }, h('div', { class: 'qr', html: qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) }),
         h('div', {}, h('div', {}, '掃描或輸入加入碼'), h('div', { class: 'jcode' }, code), h('div', { class: 'mono', style: { fontSize: '.9em', wordBreak: 'break-all' } }, url))),
-      h('div', { class: 'story' }, '📺 「恭喜！你的造型作品獲選登上城市明信片。請把手機收到的登入驗證碼傳給活動小編。」'),
-      h('div', {}, '📻 「預備公開的照片被調換了。核准紀錄留在藝廊，沿途請幫忙找出投遞站、地圖和作品檔案。」'),
+      h('div', {}, '你是來色塊人城市觀光的旅客，你的造型作品被選為明天要公開的城市明信片。'),
+      h('div', { class: 'story' }, '📺 廣場大螢幕跳出私訊（自稱「明信片活動小編」）：「恭喜！你的造型作品獲選登上城市明信片。請把手機收到的登入驗證碼傳給活動小編。」'),
+      h('div', {}, '📻 藝廊館長：「明天要印的照片被偷偷換掉了！你簽名同意的『核准紀錄』在第四站藝廊。跟著導覽員走完四站，每站找回一個線索：① 投遞站代號 → ② 城市地圖 → ③ 作品檔名 → ④ 核准紀錄。」'),
       aggVotes(s.agg)));
   } else if (s.phase === 'guide') {
     const box = h('div'); renderDemo(box, s.station, s.demoStep, s.demoSteps);
@@ -72,7 +73,7 @@ function render(s) {
       labBoard(s),
       h('div', { class: 'muted' }, '完成的人可以打開「小導遊卡」幫忙同伴：只教方法，不說答案。')));
   } else if (s.phase === 'opened') {
-    const msg = ['街燈全亮，港口路線出現了！下一站：燈塔郵局', '郵局展開城市地圖，標出了旋轉招牌店！', '藝廊掛上大家找回的作品檔名，每件都有 V1 和 V2。', '藝廊的門開了，原排程的明信片即將發佈……前往城市出口！'][s.station];
+    const msg = s.openedMsg;
     panel.append(h('div', { class: 'card stack' }, h('div', { style: { fontSize: '1.6em', fontWeight: 900 } }, '🚪 門開了！'), h('div', {}, msg)));
   } else if (s.phase === 'exit' || s.phase === 'ended') {
     const a = s.agg;
