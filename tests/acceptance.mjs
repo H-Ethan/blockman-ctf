@@ -69,7 +69,12 @@ function solve(stationIdx, task) {
       const L = Object.entries(bank.MORSE).find(([, m]) => m === task.morse)[0];
       return 'flag{' + Buffer.from(task.mailboxes[L], 'base64').toString() + '}';
     }
-    case 'caesar': return '  ' + bank.caesar(task.cipher, -3).toLowerCase() + ' ';
+    case 'caesar': {
+      // 由已知明文推出金鑰
+      const k = (task.knownCipher.charCodeAt(0) - task.knownPlain.charCodeAt(0) + 26) % 26;
+      assert.equal(bank.caesar(task.knownPlain, k), task.knownCipher);
+      return '  ' + bank.caesar(task.cipher, -k).toLowerCase() + ' ';
+    }
     default: return null;
   }
 }
@@ -88,11 +93,16 @@ async function main() {
   }
   ok(`${bank.JOURNEYS.length} 組旅程變體：二進位、ASCII、摩斯、Base64 對照正確`);
   for (const a of bank.ARTWORKS) {
-    assert.equal(bank.caesar(a.cipher, -3), a.file);
-    assert.ok(/[XYZ]/.test(a.file) && /[ABC]/.test(a.cipher), '每題都需經過一次環繞');
+    assert.equal(bank.caesar(a.cipher, -a.shift), a.file);
+    assert.ok(a.shift >= 2 && a.shift <= 4);
+    assert.equal([...a.file].filter((c) => c.charCodeAt(0) - 65 + a.shift > 25).length, 1, '每題恰好經過一次環繞');
+    assert.equal(bank.caesar('SIGN', a.shift), a.signCipher);
     assert.ok(fs.existsSync(path.join(ROOT, 'private-assets', `${a.id}-record.png`)));
   }
-  ok(`${bank.ARTWORKS.length} 組作品變體：凱薩位移 3、環繞、圖片素材齊全`);
+  ok(`${bank.ARTWORKS.length} 組作品變體：位移 2～4 因人而異、可由 SIGN 推出金鑰、恰好一次環繞、圖片素材齊全`);
+  for (const st of bank.STATIONS) assert.ok(st.story && st.principle.length >= 3 && st.labs.length >= 2 && st.prompts.length >= 2);
+  assert.equal(Buffer.from('5a6Y5pa55bCP57eo', 'base64').toString(), '官方小編');
+  ok('四站皆有劇情、原理、實驗室挑戰與導覽提問；神祕信件 Base64 正確');
   assert.equal(bank.caesar('ROSE', 3), 'URVH'); assert.equal(bank.caesar('Z', 3), 'C');
   assert.equal(Buffer.from('TE9PSw==', 'base64').toString(), 'LOOK'); assert.equal(bank.toBinary('A'), '01000001');
   ok('示範題：01000001→65→A、.-→A、TE9PSw==→LOOK、ROSE→URVH、Z→C');
@@ -137,6 +147,13 @@ async function main() {
     await post('/api/host/demo', { code: room.code, token: room.hostToken, step: 2 });
     await P[0].es.until((st) => st.station === s && st.phase === 'guide' && st.demoStep === 2);
     assert.equal(P[0].es.state.task, undefined, '導覽時不應發題');
+    const labId = bank.STATIONS[s].labs[0].id;
+    const d1 = await post('/api/player/discover', { code: room.code, pid: P[0].id, token: P[0].token, id: labId });
+    const d2 = await post('/api/player/discover', { code: room.code, pid: P[0].id, token: P[0].token, id: labId });
+    assert.deepEqual([d1.first, d2.first], [true, false]);
+    const bad = await post('/api/player/discover', { code: room.code, pid: P[0].id, token: P[0].token, id: 'zzz' });
+    assert.equal(bad.status, 400);
+    await proj.until((x) => x.labs && x.labs[0].count === 1);
     const t = await post('/api/host/startTask', { code: room.code, token: room.hostToken });
     assert.ok(t.ok);
     await Promise.all(P.map((p) => p.es.until((st) => st.phase === 'task' && st.station === s && st.task)));
@@ -179,7 +196,7 @@ async function main() {
     await Promise.all(P.map((p) => p.es.until((x) => x.phase === 'opened' && x.opened[s])));
     const hp = (await host.until((x) => x.phase === 'opened')).players;
     assert.equal(hp[0].st[s].attempts, 2, '答錯一次＋答對一次，重送不重算');
-    ok(`${bank.STATIONS[s].short}：2/3 維持鎖門、3/3 同步開門；答錯／重送／同時送出計數正確`);
+    ok(`${bank.STATIONS[s].short}：實驗室發現只計一次並同步到投影；2/3 維持鎖門、3/3 同步開門；答錯／重送／同時送出計數正確`);
     await post('/api/host/next', { code: room.code, token: room.hostToken });
   }
 

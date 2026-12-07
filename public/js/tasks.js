@@ -1,5 +1,6 @@
 // 任務卡：集合、四站實作工具、出口決策、明信片
 import { h, $, store, sfx, toast, MORSE, morsePretty, morseWords, playMorse, b64decode, applyContrast, settings, drawBlockman, roundRect } from './common.js';
+import { labCard, cipherDisc, bruteForce, caesar } from './labs.js';
 
 const PV = [128, 64, 32, 16, 8, 4, 2, 1];
 const A_Z = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -127,10 +128,13 @@ function station1(ctx, task) {
     ascii.append(b);
   }
   refresh();
+  const sign = h('div', { class: 'neon-sign broken', 'aria-live': 'polite' }, '?');
+  root.onUpdate = (t) => { if (t.solved) { const L = String.fromCharCode(parseInt(task.pattern, 2)); sign.textContent = L; sign.classList.add('on'); sign.classList.remove('broken'); sign.setAttribute('aria-label', `招牌亮了：${L}`); } };
   root.append(
+    h('div', { class: 'neon-wrap mission' }, sign, h('div', { class: 'muted' }, '港口方向牌（斷電中）——交對旗子，它就會亮起你的投遞站代號。')),
     section('對照任務卡的亮暗順序', '1', patt),
     section('調整八盞燈', '2', lamps, match),
-    section('讀出十進位總和', '3', sumLine, h('div', { class: 'row' }, h('label', { for: 's1-sum' }, '總和'), sumInput, checkSum), sumFb),
+    section('讀出十進位總和', '3', h('div', { class: 'muted', style: { fontSize: '.85rem' } }, '小訣竅：實驗室發現「A=65，字母照順序排」——總和減 64 就是第幾個字母。'), sumLine, h('div', { class: 'row' }, h('label', { for: 's1-sum' }, '總和'), sumInput, checkSum), sumFb),
     section('在 ASCII 表選字元', '4', h('div', { class: 'muted' }, '上排小字是數值，下排是字元。'), ascii, picked, fillBtn),
     flag.el
   );
@@ -179,6 +183,7 @@ function station2(ctx, task) {
     const r = b64decode(decodeIn.value);
     if (r.error) { out.className = 'feedback no'; out.textContent = r.error; return; }
     out.className = 'feedback ok'; out.textContent = `解碼結果：${r.text}`;
+    if (/驗證碼/.test(r.text)) { out.className = 'feedback no'; out.textContent = `解碼結果：「${r.text}」⚠ 包裝得很專業，拆開卻是在要驗證碼——還記得開場那則私訊嗎？這封不是你的地圖。`; useBtn.hidden = true; return; }
     useBtn.hidden = false; useBtn.onclick = () => flag.setFlag(`FLAG{${r.text}}`);
   } }, '🔓 Base64 解碼');
   const useBtn = h('button', { class: 'btn small', type: 'button', hidden: true }, '把結果填進旗子');
@@ -193,37 +198,26 @@ function station2(ctx, task) {
   return root;
 }
 
-// ───────── 第三站：凱薩字母輪 ─────────
+// ───────── 第三站：已知明文推金鑰 → 轉盤解密 ─────────
 function station3(ctx, task) {
   const { d, save } = draft(ctx, 2);
-  d.off = d.off ?? 0; d.letters = d.letters || Array(task.cipher.length).fill('');
+  d.letters = d.letters || Array(task.cipher.length).fill('');
   const root = h('div');
-  const tiles = h('div', { class: 'cipher-tiles', 'aria-label': '密文 ' + task.cipher.split('').join(' ') }, task.cipher.split('').map((c) => h('span', {}, c)));
-  const out = h('output', { 'aria-live': 'polite' });
-  const wheel = h('div', { class: 'wheel', tabindex: '0', role: 'group', 'aria-label': '字母輪，可用左右方向鍵調整位移' });
-  const flag = flagBlock(ctx, 2, { placeholder: 'FLAG{檔名}' });
-  function shiftBy(n) { d.off = ((d.off + n + 39) % 26) - 13; save(); sfx.click(); render(); }
-  function render() {
-    const off = d.off;
-    out.textContent = off === 0 ? '下排 = 上排（還沒移動）' : `下排 = 上排 ${off < 0 ? '往回' : '往後'} ${Math.abs(off)} 格`;
-    const top = h('tr', {}, h('th', {}, '密文'));
-    const arrow = h('tr', {}, h('th', {}, ''));
-    const bot = h('tr', { class: 'plain' }, h('th', {}, '對應'));
-    for (let i = 0; i < 26; i++) {
-      const hl = task.cipher.includes(A_Z[i]);
-      top.append(h('td', { class: hl ? 'hl' : '' }, A_Z[i]));
-      arrow.append(h('td', { class: 'arrow' }, '↓'));
-      bot.append(h('td', { class: hl ? 'hl' : '' }, A_Z[(i + off + 26) % 26]));
-    }
-    wheel.innerHTML = ''; wheel.append(h('table', {}, h('tbody', {}, top, arrow, bot)));
-  }
-  wheel.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') { shiftBy(-1); e.preventDefault(); } if (e.key === 'ArrowRight') { shiftBy(1); e.preventDefault(); } });
-  // 拖曳下排
-  let dragX = null;
-  wheel.addEventListener('pointerdown', (e) => { if (e.target.closest('tr.plain')) { dragX = e.clientX; wheel.setPointerCapture(e.pointerId); } });
-  wheel.addEventListener('pointermove', (e) => { if (dragX == null) return; const dx = e.clientX - dragX; if (Math.abs(dx) > 30) { shiftBy(dx > 0 ? -1 : 1); dragX = e.clientX; } });
-  wheel.addEventListener('pointerup', () => { dragX = null; });
-  render();
+  const tiles = (txt, cls = '') => h('div', { class: 'cipher-tiles ' + cls }, txt.split('').map((c) => h('span', {}, c)));
+  // 1. 比對招牌推出金鑰
+  const keyIn = h('input', { class: 'input mono', id: 's3-key', inputmode: 'numeric', placeholder: '幾格？', value: d.key || '', style: { maxWidth: '7em' } });
+  const keyFb = h('div', { class: 'feedback', 'aria-live': 'polite' });
+  const disc = cipherDisc({ initial: Number(d.disc) || 0, onChange: (k) => { d.disc = k; save(); } });
+  const checkKey = h('button', { class: 'btn small', type: 'button', onclick: () => {
+    const k = Number(String(keyIn.value).normalize('NFKC').trim());
+    d.key = keyIn.value; save();
+    if (!Number.isInteger(k) || k < 1 || k > 25) { keyFb.className = 'feedback no'; keyFb.textContent = '金鑰是 1～25 之間的整數。數數看 S 走到 ' + task.knownCipher[0] + ' 走了幾格。'; return; }
+    if (caesar(task.knownPlain, k) === task.knownCipher) {
+      keyFb.className = 'feedback ok'; keyFb.textContent = `✓ 金鑰是 ${k}！SIGN 每個字母都往後走了 ${k} 格。轉盤已轉好。`;
+      disc.set(k); sfx.ok();
+    } else { keyFb.className = 'feedback no'; keyFb.textContent = `用金鑰 ${k} 加密 SIGN 會得到 ${caesar(task.knownPlain, k)}，不是 ${task.knownCipher}。再數一次。`; }
+  } }, '驗證金鑰');
+  // 2. 逐字解密
   const inputs = task.cipher.split('').map((c, i) => {
     const inp = h('input', { maxlength: 1, autocapitalize: 'characters', autocomplete: 'off', 'aria-label': `第 ${i + 1} 個字（密文 ${c}）的原文`, value: d.letters[i] || '' });
     inp.addEventListener('input', () => {
@@ -233,17 +227,21 @@ function station3(ctx, task) {
     });
     return inp;
   });
+  const flag = flagBlock(ctx, 2, { placeholder: 'FLAG{檔名}' });
   const compose = h('button', { class: 'btn small', type: 'button', onclick: () => {
     const word = d.letters.join('');
     if (word.length < task.cipher.length) { toast('還有字母沒填完', 'warn'); return; }
     flag.setFlag(`FLAG{${word}}`);
   } }, '組成旗子');
+  const brute = bruteForce({ initial: task.cipher, onPick: (k, plain, fb) => { fb.className = 'feedback info'; fb.textContent = `鑰匙 ${k} 解出 ${plain}。這是作品檔名嗎？覺得是就填進下面。`; } });
   root.append(
-    section('讀取密文與提示', '1', tiles, h('p', { class: 'story', style: { margin: '.6rem 0 0' } }, `📁 檔案櫃標籤：${task.note}`)),
-    section('轉動字母輪', '2',
-      h('div', { class: 'shift-ctl' }, h('button', { class: 'btn', type: 'button', onclick: () => shiftBy(-1), 'aria-label': '下排往回一格' }, '◀ 往回'), out, h('button', { class: 'btn', type: 'button', onclick: () => shiftBy(1), 'aria-label': '下排往後一格' }, '往後 ▶')),
-      h('div', { class: 'muted', style: { fontSize: '.85rem' } }, '黃色是你的密文字母。可以按按鈕、拖曳下排，或用左右方向鍵。'), wheel),
-    section('逐字寫下原文', '3', h('div', { class: 'letter-inputs' }, inputs), compose),
+    section('比對被打亂的招牌，推出金鑰', '1',
+      h('div', { class: 'known' }, h('div', {}, h('small', { class: 'muted' }, '招牌原本'), tiles(task.knownPlain)), h('div', { class: 'arrow-big', 'aria-hidden': 'true' }, '→'), h('div', {}, h('small', { class: 'muted' }, '現在顯示'), tiles(task.knownCipher, 'warm'))),
+      h('div', { class: 'row', style: { marginTop: '.6rem' } }, h('label', { for: 's3-key' }, '每個字母往後走了'), keyIn, h('span', {}, '格'), checkKey), keyFb),
+    section('你的檔案櫃密文', '2', tiles(task.cipher), h('p', { class: 'muted', style: { margin: '.4rem 0 0' } }, '在轉盤「內圈」找到密文字母，讀它對到的「外圈」字母，就是原文（往回轉）。')),
+    section('密碼轉盤', '3', disc.el),
+    section('逐字寫下原文', '4', h('div', { class: 'letter-inputs' }, inputs), compose),
+    h('details', { class: 'section' }, h('summary', { style: { fontWeight: 700, cursor: 'pointer', minHeight: '40px' } }, '🔨 卡住了？用暴力破解機把 25 把鑰匙全試'), brute.el),
     flag.el
   );
   return root;
@@ -258,7 +256,8 @@ export function stegoViewer(src, { label = '核准紀錄畫框照片' } = {}) {
   const img = new Image();
   const base = document.createElement('canvas'); base.width = W; base.height = H;
   const proc = document.createElement('canvas'); proc.width = W; proc.height = H;
-  let zoom = 1, contrast = 1, ox = 0, oy = 0, srcData = null;
+  let zoom = 1, contrast = 1, ox = 0, oy = 0, srcData = null, flash = false, lens = { x: W / 2, y: H / 2 };
+  const flashC = document.createElement('canvas'); flashC.width = W; flashC.height = H;
   const zoomR = h('input', { type: 'range', min: 1, max: 4, step: 0.5, value: 1, id: `zoom${uid}`, 'aria-valuetext': '1 倍' });
   const conR = h('input', { type: 'range', min: 1, max: 25, step: 1, value: 1, id: `contrast${uid}`, 'aria-valuetext': '1 倍' });
   const zOut = h('output', {}, '×1'), cOut = h('output', {}, '×1');
@@ -274,8 +273,18 @@ export function stegoViewer(src, { label = '核准紀錄畫框照片' } = {}) {
     clampPan();
     const c = cv.getContext('2d'); c.imageSmoothingEnabled = zoom < 2;
     c.clearRect(0, 0, W, H); c.drawImage(proc, ox, oy, W / zoom, H / zoom, 0, 0, W, H);
+    if (flash) {
+      const R = 90;
+      c.save(); c.beginPath(); c.arc(lens.x, lens.y, R, 0, Math.PI * 2); c.clip();
+      c.drawImage(flashC, ox, oy, W / zoom, H / zoom, 0, 0, W, H); c.restore();
+      c.strokeStyle = '#ffe066'; c.lineWidth = 5; c.beginPath(); c.arc(lens.x, lens.y, R, 0, Math.PI * 2); c.stroke();
+    }
   }
-  img.onload = () => { const bc = base.getContext('2d'); bc.drawImage(img, 0, 0, W, H); srcData = bc.getImageData(0, 0, W, H); process(); };
+  img.onload = () => {
+    const bc = base.getContext('2d'); bc.drawImage(img, 0, 0, W, H); srcData = bc.getImageData(0, 0, W, H);
+    const fc = flashC.getContext('2d'); const dst = fc.createImageData(W, H); applyContrast(srcData, dst, 22); fc.putImageData(dst, 0, 0);
+    process();
+  };
   img.onerror = () => { const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.font = '28px sans-serif'; c.fillText('圖片載入失敗，請重新整理', 40, 60); };
   img.src = src;
   function setZoom(z, cx = 0.5, cy = 0.5) {
@@ -287,8 +296,10 @@ export function stegoViewer(src, { label = '核准紀錄畫框照片' } = {}) {
   conR.addEventListener('input', () => { contrast = Number(conR.value); cOut.textContent = '×' + contrast; conR.setAttribute('aria-valuetext', contrast + ' 倍'); process(); });
   // 拖曳平移
   let drag = null;
-  view.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, ox, oy }; view.setPointerCapture(e.pointerId); });
+  const toCanvas = (e) => { const r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H }; };
+  view.addEventListener('pointerdown', (e) => { if (flash) { lens = toCanvas(e); draw(); return; } drag = { x: e.clientX, y: e.clientY, ox, oy }; view.setPointerCapture(e.pointerId); });
   view.addEventListener('pointermove', (e) => {
+    if (flash) { lens = toCanvas(e); draw(); return; }
     if (!drag) return; const r = cv.getBoundingClientRect(); const f = W / r.width / zoom;
     ox = drag.ox - (e.clientX - drag.x) * f; oy = drag.oy - (e.clientY - drag.y) * f; draw();
   });
@@ -297,6 +308,7 @@ export function stegoViewer(src, { label = '核准紀錄畫框照片' } = {}) {
   view.addEventListener('keydown', (e) => {
     const step = 60 / zoom;
     const m = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (m && flash) { lens = { x: Math.max(0, Math.min(W, lens.x + m[0] * zoom)), y: Math.max(0, Math.min(H, lens.y + m[1] * zoom)) }; draw(); e.preventDefault(); return; }
     if (m) { ox += m[0]; oy += m[1]; draw(); e.preventDefault(); }
     if (e.key === '+' || e.key === '=') { setZoom(zoom + 0.5); e.preventDefault(); }
     if (e.key === '-') { setZoom(zoom - 0.5); e.preventDefault(); }
@@ -307,7 +319,12 @@ export function stegoViewer(src, { label = '核准紀錄畫框照片' } = {}) {
     Object.assign(pan(0, -1), { textContent: '↑', ariaLabel: '往上看' }), Object.assign(pan(0, 1), { textContent: '↓', ariaLabel: '往下看' }),
     h('button', { class: 'btn small', type: 'button', onclick: () => { setZoom(1.8, 1, 1); } }, '看右下角'),
     h('button', { class: 'btn small', type: 'button', onclick: () => { setZoom(1); } }, '看全圖'));
-  const el = h('div', { class: 'stack' }, view,
+  const flashBtn = h('button', { class: 'btn small', type: 'button', 'aria-pressed': 'false', onclick: () => {
+    flash = !flash; flashBtn.setAttribute('aria-pressed', String(flash));
+    flashBtn.textContent = flash ? '🔦 關閉手電筒（改成拖曳移動）' : '🔦 打開鑑識手電筒';
+    view.style.cursor = flash ? 'crosshair' : 'grab'; draw();
+  } }, '🔦 打開鑑識手電筒');
+  const el = h('div', { class: 'stack' }, h('div', { class: 'row' }, flashBtn), view,
     h('div', { class: 'slider-row' }, h('label', { for: `zoom${uid}` }, '🔍 放大'), zoomR, zOut),
     h('div', { class: 'slider-row' }, h('label', { for: `contrast${uid}` }, '◐ 對比'), conR, cOut),
     panRow);
@@ -345,19 +362,21 @@ function station4(ctx, task) {
 }
 
 // ───────── 組合：實作卡 ─────────
-export function stationCard(ctx, s, task, S) {
+export function stationCard(ctx, s, task, state) {
   const root = h('div', { class: 'stack' });
-  root.append(h('p', { class: 'story' }, `📍 ${S.name}：${S.goal}`));
+  root.append(h('div', { class: 'story' }, h('b', {}, `🎯 你的任務：`), state.here.goal));
   const solved = solvedBlock();
   root.append(solved.el);
   const body = [station1, station2, station3, station4][s](ctx, task);
   root.append(body);
   const hint = hintBlock(ctx, task);
   root.append(hint.el);
-  solved.update(task);
+  const lab = labCard(ctx, s, state.labs, state.me.disc);
+  root.append(h('details', { class: 'lab-details' }, h('summary', {}, '🧪 回實驗室再玩一次（不影響交旗）'), lab.el));
+  solved.update(task); body.onUpdate?.(task);
   return {
     el: root,
-    update(t) { hint.update(t); solved.update(t); }
+    update(t, st) { hint.update(t); solved.update(t); body.onUpdate?.(t); if (st) lab.update(st.me.disc, st.labs); }
   };
 }
 
@@ -385,15 +404,22 @@ export function lobbyCard(ctx, state) {
     h('p', { class: 'muted' }, '⏳ 等導覽員開始第一站。可以先用方向鍵或按鈕在廣場走走。'));
 }
 
-// ───────── 導覽中 ─────────
+// ───────── 導覽中：劇情 → 原理 → 同步示範 → 實驗室 ─────────
 export function guideCard(ctx, state, renderDemo) {
   const demoBox = h('div');
   renderDemo(demoBox, state.station, state.demoStep, state.demoSteps);
-  return h('div', { class: 'stack' },
-    h('p', { class: 'story' }, `📍 ${state.here.name}：${state.here.goal}`),
-    h('div', { class: 'muted' }, '👀 導覽員正在示範，看投影或下方同步畫面。示範完會發下你的任務。'),
-    demoBox,
-    section('導覽員說', '💬', h('ul', { class: 'script-lines' }, state.script.map((x) => h('li', {}, x)))));
+  const lab = labCard(ctx, state.station, state.labs, state.me.disc);
+  const el = h('div', { class: 'stack' },
+    h('div', { class: 'story-card' }, h('div', { class: 'story-tag' }, `${state.here.icon} ${state.here.short}・劇情`), h('p', {}, state.story)),
+    section('原理：它是怎麼運作的？', '📘', h('ol', { class: 'script-lines' }, state.principle.map((x) => h('li', {}, x)))),
+    section('導覽員示範（與投影同步）', '👀', demoBox),
+    lab.el,
+    h('p', { class: 'muted' }, '⏳ 示範完導覽員會發下你的任務。先在實驗室把挑戰全部解開，任務會輕鬆很多！'));
+  return {
+    el,
+    updateDemo(st) { renderDemo(demoBox, st.station, st.demoStep, st.demoSteps); },
+    updateLabs(st) { lab.update(st.me.disc, st.labs); }
+  };
 }
 
 // ───────── 出口 ─────────

@@ -43,6 +43,8 @@ function newPlayer(room, nickname, avatar) {
     lateFrom: null,
     x: 0, y: 0,
     warmup: { vote: null, flag: false },
+    disc: [], // 實驗室發現
+
     st: [0, 1, 2, 3].map(() => ({ solved: false, solvedAt: null, attempts: 0, hints: 0, explored: 0 })),
     exit: { postFirst: null, postTries: 0, postPicked: null, postDone: false, dmFirst: null, dmTries: 0, dmDone: false, doneAt: null }
   };
@@ -219,6 +221,18 @@ function playerAction(room, p, action, body) {
       else text = `畫框右下角（已放大、高對比）：浮現一行字「核准公開 V2／確認碼 ${art.code}」。`;
       return { ok: true, text };
     }
+    case 'discover': {
+      // 實驗室的「恍然大悟」：只影響全班發現統計，不影響交旗或開門
+      if (s < 0 || s >= NUM_STATIONS || !(room.phase === 'guide' || room.phase === 'task' || room.phase === 'opened')) {
+        throw new GameError('實驗室在導覽與實作時開放。');
+      }
+      const id = String(body.id || '');
+      if (!bank.LAB_IDS[s].includes(id)) throw new GameError('這不是本站的挑戰。');
+      p.disc = p.disc || [];
+      const first = !p.disc.includes(id);
+      if (first) p.disc.push(id);
+      return { ok: true, first };
+    }
     case 'exit': return exitAction(room, p, body);
     default:
       throw new GameError('未知的動作。', 404);
@@ -291,6 +305,9 @@ function publicView(room, online) {
     demoStep: room.demoStep,
     classHint: s >= 0 && s < NUM_STATIONS ? room.classHint[s] : 0,
     script: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].script : [],
+    story: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].story : '',
+    principle: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].principle : [],
+    labs: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].labs.map((l) => ({ ...l, count: players.filter((p) => (p.disc || []).includes(l.id)).length })) : [],
     demoSteps: s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].demoSteps : [],
     crowd: players.filter((p) => isOnline(online, p.id)).map((p) => ({ id: p.id, n: p.nickname, a: p.avatar })),
     onlineCount: players.filter((p) => isOnline(online, p.id)).length,
@@ -324,7 +341,8 @@ function playerView(room, p, online) {
     inRoster: s >= 0 && s < NUM_STATIONS && room.rosters[s] ? room.rosters[s].includes(p.id) : null,
     lateFrom: p.lateFrom,
     solved: p.st.map((x) => x.solved),
-    warmup: p.warmup
+    warmup: p.warmup,
+    disc: p.disc || []
   };
   v.me = me;
   if (s >= 0 && s < NUM_STATIONS && room.rosters[s] && (room.phase === 'task' || room.phase === 'opened')) {
@@ -365,6 +383,8 @@ function hostView(room, online) {
   v.timer = room.timer;
   v.plan = bank.STATIONS.map((x) => x.plan);
   v.hintsText = s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].hints : [];
+  v.prompts = s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].prompts : [];
+  v.links = s >= 0 && s < NUM_STATIONS ? bank.STATIONS[s].links : [];
   v.rosterIssued = s >= 0 && s < NUM_STATIONS ? !!room.rosters[s] : false;
   v.players = Object.values(room.players).sort((a, b) => a.seat - b.seat).map((p) => ({
     id: p.id, nickname: p.nickname, seat: p.seat, online: isOnline(online, p.id), active: p.active,

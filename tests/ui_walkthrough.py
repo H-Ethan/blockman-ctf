@@ -70,18 +70,53 @@ async def solve_s2(page, _=None):
     return letter
 
 async def solve_s3(page, _=None):
-    for _ in range(3):
-        await page.get_by_role('button', name='下排往回一格').click()
-    await wait_text(page, '.shift-ctl output', '往回 3 格')
-    cipher = ''.join([await t.text_content() for t in await page.locator('.cipher-tiles span').all()])
-    tops = [await c.text_content() for c in await page.locator('.wheel tr:first-child td').all()]
-    bots = [await c.text_content() for c in await page.locator('.wheel tr.plain td').all()]
-    plain = ''.join(bots[tops.index(c)] for c in cipher)
+    tiles = lambda sel: page.locator(sel).all()
+    known = page.locator('.known .cipher-tiles')
+    plain = ''.join([await t.text_content() for t in await known.nth(0).locator('span').all()])
+    ciph = ''.join([await t.text_content() for t in await known.nth(1).locator('span').all()])
+    k = (ord(ciph[0]) - ord(plain[0])) % 26
+    await page.fill('#s3-key', str(k))
+    await page.get_by_role('button', name='驗證金鑰').click()
+    await wait_text(page, '#s3-key >> xpath=ancestor::section//div[contains(@class,"feedback")]', f'金鑰是 {k}')
+    secs = page.locator('#sheet-body section')
+    cipher = ''.join([await t.text_content() for t in await page.locator('xpath=//section[h3[contains(., "你的檔案櫃密文")]]//div[contains(@class,"cipher-tiles")]/span').all()])
+    word = ''.join(chr((ord(c) - 65 - k) % 26 + 65) for c in cipher)
     inputs = page.locator('.letter-inputs input')
-    for i, ch in enumerate(plain):
+    for i, ch in enumerate(word):
         await inputs.nth(i).fill(ch)
     await page.get_by_role('button', name='組成旗子').click()
-    return plain
+    return word
+
+async def play_labs(page, s):
+    """在導覽階段玩實驗室，驗證「恍然大悟」卡出現。"""
+    lab = page.locator('#sheet-body section.lab').first
+    if s == 0:
+        lamps = lab.locator('.lamp')
+        await lamps.nth(1).click(); await lamps.nth(7).click()          # 01000001 = A
+        await wait_text(page, '.challenges li[data-id="s1a"]', '64 \\+ 1')
+        await lamps.nth(2).click()                                       # 只動 32 那盞 → a
+        await wait_text(page, '.challenges li[data-id="s1b"]', '大小寫只差 32')
+    if s == 1:
+        await lab.get_by_role('button', name='· 點').click()
+        await wait_text(page, '.challenges li[data-id="s2a"]', '最常用', timeout=5000)
+        await lab.get_by_role('button', name=re.compile('神祕信件')).click()
+        await wait_text(page, '.challenges li[data-id="s2d"]', '不是密碼')
+    if s == 2:
+        await lab.get_by_role('button', name='🔑 25 把鑰匙全試').click()
+        await lab.locator('.brute-row', has_text='CAT').click()
+        await wait_text(page, '.challenges li[data-id="s3c"]', '暴力破解')
+        for _ in range(3): await lab.get_by_role('button', name='金鑰加一').click()
+        await wait_text(page, '.challenges li[data-id="s3a"]', 'URVH')
+    if s == 3:
+        cv = lab.locator('canvas.flash-canvas')
+        await cv.scroll_into_view_if_needed()
+        await page.wait_for_timeout(500)
+        box = await cv.bounding_box()
+        await page.mouse.move(box['x'] + box['width'] * 328 / 640, box['y'] + box['height'] * 34 / 480)
+        await wait_text(page, '.challenges li[data-id="s4a"]', '看右下角')
+        await page.wait_for_timeout(300)
+        await cv.screenshot(path=f'{OUT}/實驗室-手電筒.png')
+    await page.wait_for_timeout(300)
 
 async def solve_s4(page, visual_shot=None):
     await page.wait_for_function('() => { const c = document.querySelector(".viewer canvas"); return c && c.getContext("2d").getImageData(380,300,1,1).data[3] > 0; }')
@@ -91,17 +126,17 @@ async def solve_s4(page, visual_shot=None):
         con = page.locator('input[id^="contrast"]').first
         await con.focus()
         for _ in range(20): await page.keyboard.press('ArrowRight')
-        await page.locator('.viewer').scroll_into_view_if_needed()
+        await page.locator('.viewer:not(.flash)').scroll_into_view_if_needed()
         await page.wait_for_timeout(300)
-        await page.locator('.viewer').screenshot(path=f'{OUT}/{visual_shot}')
+        await page.locator('.viewer:not(.flash)').screenshot(path=f'{OUT}/{visual_shot}')
     # 等效文字探索介面
-    await page.locator('details summary').filter(has_text='文字探索').click()
+    await page.locator('details summary').filter(has_text='文字探索').first.click()
     await page.select_option('select[id="ex-region"]', 'bottom-right')
     await page.select_option('select[id="ex-zoom"]', '3')
     await page.select_option('select[id="ex-con"]', '15')
     await page.get_by_role('button', name='檢查', exact=True).click()
     await wait_text(page, 'details .feedback', '確認碼')
-    txt = await page.locator('details .feedback').text_content()
+    txt = await page.locator('details .feedback').first.text_content()
     code = re.search(r'確認碼 ([A-Z0-9]+)', txt).group(1)
     await page.fill('#flag-3', f'flag{{v2-{code.lower()}}}')
     return code
@@ -162,6 +197,8 @@ async def main():
             for i in range(n):
                 await T.locator('#t-steps button').nth(i).click(); await T.wait_for_timeout(150)
             await wait_text(P, '.demo .steps .cur', f'^{n}\\.')
+            await play_labs(S[0][1], s)
+            await shot(S[0][1], f'手機-第{s+1}站實驗室')
             await P.wait_for_timeout(400)
             await shot(P, f'投影-第{s+1}站示範')
             if s == 0:
@@ -180,7 +217,7 @@ async def main():
             # 前兩人交對 → 仍鎖門
             for i, (tag, pg) in enumerate(S[:2]):
                 ans = await SOLVERS[s](pg, f'第4站-{tag}-高對比.png' if s == 3 else None)
-                if i == 0 and s in (0, 2):
+                if i == 0:
                     await shot(pg, f'手機-第{s+1}站工具')
                 await submit_flag(pg, s)
                 await wait_text(pg, f'#flag-{s} >> xpath=ancestor::form//div[contains(@class,"feedback")]', '答對')

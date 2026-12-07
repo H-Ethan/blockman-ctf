@@ -129,12 +129,19 @@ setInterval(renderPace, 1000);
 function renderDemoPanel() {
   const s = state;
   const card = $('#demo-card');
-  card.hidden = !(s.station >= 0 && s.station < 4);
+  card.hidden = !(s.station >= 0 && s.station < 4) || !s.labs;
   if (card.hidden) return;
   const steps = $('#t-steps'); steps.innerHTML = '';
   s.demoSteps.forEach((label, i) => steps.append(h('button', { class: 'btn small', 'aria-current': i === s.demoStep ? 'step' : null, onclick: () => act('demo', { step: i }) }, `${i + 1}. ${label}`)));
   const sc = $('#t-script'); sc.innerHTML = '';
-  sc.append(h('b', {}, `${s.here.teach}`), h('ul', { class: 'script-lines' }, s.script.map((x) => h('li', {}, `「${x}」`))));
+  sc.append(
+    h('div', { class: 'muted', style: { fontSize: '.85rem' } }, '① 劇情（念給全班聽）'), h('p', { style: { margin: '.2rem 0 .6rem' } }, s.story),
+    h('div', { class: 'muted', style: { fontSize: '.85rem' } }, `② 原理：${s.here.teach}`), h('ol', { class: 'script-lines' }, s.principle.map((x) => h('li', {}, x))),
+    h('div', { class: 'muted', style: { fontSize: '.85rem', marginTop: '.6rem' } }, '③ 示範台詞'), h('ul', { class: 'script-lines' }, s.script.map((x) => h('li', {}, `「${x}」`))),
+    h('div', { class: 'muted', style: { fontSize: '.85rem', marginTop: '.6rem' } }, '④ 提問（先問，再請學生到實驗室驗證）'), h('ul', { class: 'script-lines' }, s.prompts.map((x) => h('li', {}, x))),
+    h('div', { class: 'muted', style: { fontSize: '.85rem', marginTop: '.6rem' } }, '⑤ 實驗室：全班恍然大悟進度'),
+    h('ul', { class: 'script-lines' }, s.labs.map((l) => h('li', {}, h('b', {}, `${l.title}　`), h('span', { class: 'pill ok' }, `${l.count}／${s.playerCount} 人`), h('div', { class: 'muted', style: { fontSize: '.88rem' } }, `💡 ${l.insight}`)))),
+    s.links.length ? h('div', { style: { marginTop: '.6rem' } }, h('span', { class: 'muted', style: { fontSize: '.85rem' } }, '⑥ 延伸實作連結（教師選用）：'), ...s.links.map((l) => h('div', {}, h('a', { href: l.url, target: '_blank', rel: 'noopener' }, l.label)))) : null);
   const k = `${s.station}|${s.demoStep}`;
   if (k !== demoKey) { demoKey = k; renderDemo($('#t-demo'), s.station, s.demoStep, s.demoSteps); }
 }

@@ -58,7 +58,7 @@ function render() {
   // 任務卡
   const issued = s.task ? 1 : 0;
   const exitStage = s.exit ? `${s.exit.postPicked}|${s.exit.postDone}|${s.exit.dmDone}` : '';
-  const key = `${s.phase}|${s.station}|${issued}|${s.phase === 'guide' ? s.demoStep : ''}|${exitStage}`;
+  const key = `${s.phase}|${s.station}|${issued}|${exitStage}`;
   if (key !== cardKey) {
     cardKey = key;
     const body = $('#sheet-body');
@@ -66,10 +66,10 @@ function render() {
     card = null;
     let title = '任務卡';
     if (s.phase === 'lobby') { title = '集合廣場'; body.append(lobbyCard(ctx, s)); }
-    else if (s.phase === 'guide') { title = `${s.here.short}｜導覽中`; body.append(guideCard(ctx, s, renderDemo)); }
+    else if (s.phase === 'guide') { title = `${s.here.short}｜${s.here.name}`; card = guideCard(ctx, s, renderDemo); card.demoStep = s.demoStep; body.append(card.el); }
     else if ((s.phase === 'task' || s.phase === 'opened') && s.task) {
       title = `${s.here.short}｜${s.here.name}`;
-      card = stationCard(ctx, s.station, s.task, s.here);
+      card = stationCard(ctx, s.station, s.task, s);
       if (s.phase === 'opened') body.append(h('div', { class: 'solved-banner', style: { marginBottom: '.8rem' } }, '🚪 門開了！這是本站回顧，等導覽員帶隊前往下一站。'));
       body.append(card.el);
     } else if (s.phase === 'exit' || (s.phase === 'ended' && s.exit)) {
@@ -79,7 +79,19 @@ function render() {
     $('#sheet-title').textContent = title;
     // 進入新階段時自動展開
     if (!prev || prev.phase !== s.phase || prev.station !== s.station) setSheet(true);
-  } else if (card && s.task) card.update(s.task);
+  } else if (card && s.task && card.update) card.update(s.task, s);
+  else if (card && card.updateDemo) {
+    if (card.demoStep !== s.demoStep) { card.demoStep = s.demoStep; card.updateDemo(s); }
+    card.updateLabs(s);
+  }
+  // 任務卡上的大門
+  const gate = $('#gate');
+  if (s.progress && s.progress.issued && (s.phase === 'task' || s.phase === 'opened')) {
+    const open = s.opened[s.station];
+    gate.hidden = false; gate.className = 'gate ' + (open ? 'open' : '');
+    gate.textContent = open ? '🔓 大門已開' : `🔒 大門 ${s.progress.solved}／${s.progress.total}`;
+    gate.setAttribute('aria-label', open ? '本站大門已開啟' : `本站大門上鎖，已收到 ${s.progress.solved} 面旗，需要 ${s.progress.total} 面`);
+  } else gate.hidden = true;
   $('#btn-task').hidden = !$('#sheet').classList.contains('min');
 
   // 開門慶祝（只在本次連線親眼看到時播放，重連不重播）

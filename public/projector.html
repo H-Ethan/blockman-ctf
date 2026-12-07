@@ -49,7 +49,7 @@ function render(s) {
   else if (s.phase === 'exit' || s.phase === 'ended') $('#p-prog').textContent = `${s.exitProgress.done}／${s.exitProgress.total} 位領到明信片`;
   else $('#p-prog').textContent = `${s.onlineCount} 位觀光客已到`;
 
-  const key = `${s.phase}|${s.station}|${s.demoStep}|${s.phase === 'lobby' || s.phase === 'exit' || s.phase === 'ended' ? JSON.stringify(s.agg) + s.exitProgress.done : ''}|${s.opened.join()}`;
+  const key = `${s.phase}|${s.station}|${s.demoStep}|${(s.labs || []).map((l) => l.count).join()}|${s.phase === 'lobby' || s.phase === 'exit' || s.phase === 'ended' ? JSON.stringify(s.agg) + s.exitProgress.done : ''}|${s.opened.join()}|${s.progress ? s.progress.solved + '/' + s.progress.total : ''}`;
   if (key === panelKey) return;
   panelKey = key;
   const panel = $('#p-panel'); panel.innerHTML = '';
@@ -65,9 +65,11 @@ function render(s) {
       aggVotes(s.agg)));
   } else if (s.phase === 'guide') {
     const box = h('div'); renderDemo(box, s.station, s.demoStep, s.demoSteps);
-    panel.append(h('div', { class: 'card stack' }, h('div', { class: 'story' }, `${s.here.icon} ${s.here.name}：${s.here.goal}`), box));
+    panel.append(h('div', { class: 'card stack' }, h('div', { class: 'story' }, s.story), box, labBoard(s)));
   } else if (s.phase === 'task') {
-    panel.append(h('div', { class: 'card stack' }, h('b', {}, `${s.here.short} 實作中`), h('div', {}, s.here.goal),
+    panel.append(h('div', { class: 'card stack' }, h('b', { style: { fontSize: '1.2em' } }, `🎯 ${s.here.short} 任務進行中`), h('div', {}, s.here.goal),
+      h('div', { class: 'feedback info' }, `🚪 大門：收到 ${s.progress.solved}／${s.progress.total} 面正確的旗，全員到齊才會開啟。`),
+      labBoard(s),
       h('div', { class: 'muted' }, '完成的人可以打開「小導遊卡」幫忙同伴：只教方法，不說答案。')));
   } else if (s.phase === 'opened') {
     const msg = ['街燈全亮，港口路線出現了！下一站：燈塔郵局', '郵局展開城市地圖，標出了旋轉招牌店！', '藝廊掛上大家找回的作品檔名，每件都有 V1 和 V2。', '藝廊的門開了，原排程的明信片即將發佈……前往城市出口！'][s.station];
@@ -81,6 +83,13 @@ function render(s) {
       h('div', {}, h('b', {}, '出口首次選擇（私訊）'), h('div', { class: 'aggs' }, agg('傳驗證碼', a.exitDmFirst.send), agg('說對名字就傳', a.exitDmFirst.name), agg('官方管道查證', a.exitDmFirst.verify))),
       h('div', { class: 'story' }, '解開訊息，能讓你看見答案。停下來查證，能讓你做對下一步。')));
   }
+}
+function labBoard(s) {
+  return h('div', {}, h('b', {}, '💡 全班恍然大悟'), h('div', { class: 'stack', style: { marginTop: '.4rem' } }, (s.labs || []).map((l) =>
+    h('div', { class: 'agg' }, h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('span', {}, l.title), h('b', { style: { fontSize: '1.2em', display: 'inline' } }, `${l.count} 人`)),
+      l.count >= Math.max(1, Math.ceil(s.playerCount / 2))
+        ? h('div', { class: 'muted', style: { fontSize: '.9em' } }, '💡 ', l.insight)
+        : h('div', { class: 'muted', style: { fontSize: '.9em' } }, '🔒 過半數同學發現後，這裡才會揭曉')))));
 }
 const agg = (label, v) => h('div', { class: 'agg' }, h('b', {}, v), label);
 function aggVotes(a) {
