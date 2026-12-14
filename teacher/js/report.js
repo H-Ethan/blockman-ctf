@@ -1,117 +1,82 @@
-// 教師報告：班級概覽、前後測、各活動中間步驟、常見誤區與追問、需要關心的小組、學生清單、回饋
-import { $, h, qs, store, api, toast } from '/js/common.js';
+// 學習報告：班級彙總、各關中間步驟、教師可追問、個人紀錄（授權檢視）、出口回應、匿名回饋、CSV
+import { $, h, qs, api } from '/js/common.js';
 
 const code = (qs.get('room') || '').toUpperCase();
-const demo = qs.get('demo') === '1', blank = qs.get('blank') === '1';
-const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
+const demo = qs.get('demo') === '1';
+const MODE = { normal: '一般', slow: '慢速', assist: '輔助', teacher: '教師發卡' };
+let R = null, showText = false;
 
 async function load() {
   if (demo) return simulated();
-  if (blank) return empty();
-  if (!code) throw new Error('請從教師主持台的「看學習情形」開啟報告。');
-  const r = await fetch(`/api/report?${new URLSearchParams({ code })}`, { cache: 'no-store' });
-  const j = await r.json(); if (!r.ok) throw new Error(j.error || '讀取失敗');
+  if (!code) throw new Error('請從教師主持台開啟報告。');
+  const r = await fetch(`/api/report?code=${code}`, { cache: 'no-store' });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || '無法讀取報告');
   return j;
 }
+function render() {
+  const rep = $('#rep'); rep.innerHTML = '';
+  rep.append(
+    h('div', { class: 'row noprint', style: { justifyContent: 'space-between' } },
+      h('div', { class: 'row' }, h('a', { class: 'btn small', href: code ? `/teacher?room=${code}` : '/teacher' }, '← 回主持台'), h('button', { class: 'btn small', onclick: () => print() }, '🖨 列印'), h('button', { class: 'btn small', onclick: csv }, '⬇ 下載 CSV')),
+      !demo ? h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: async () => { await api('/api/host/settings', { code, anonymous: !R.anonymous }); R = await load(); render(); } }, R.anonymous ? '改回顯示暱稱' : '改為匿名代號'),
+        h('button', { class: 'btn small', onclick: () => { showText = !showText; render(); } }, showText ? '隱藏學生文字' : '顯示學生文字')) : null),
+    demo ? h('div', { class: 'demo-banner' }, '⚠ 模擬資料：以下是虛構的示範數據，用來說明報告怎麼讀。不是真實教學成果，也不含任何真實學生。') : null,
+    h('h1', {}, '學習報告', h('small', {}, demo ? '　（示範）' : `　房間 ${R.code}`)),
+    h('p', { class: 'muted' }, `${R.playerCount} 位學生・${R.teams.length} 隊・${R.teams.filter((t) => t.escaped).length} 隊逃出・產生於 ${new Date(R.generatedAt).toLocaleString('zh-TW')}`),
+    h('p', { class: 'muted' }, '小遊戲只用來解鎖線索，速度不列入學習判斷。報告不排名，個人紀錄只供教師檢視。'),
 
-function render(R) {
-  const el = $('#rep'); el.innerHTML = '';
-  const showText = store.get('ctf:report:showText', false);
-  const put = (...xs) => el.append(...xs.flat(Infinity).filter((x) => x != null && x !== false));
-  put(
-    h('div', { class: 'noprint row', style: { justifyContent: 'space-between' } },
-      h('div', { class: 'row' }, h('a', { class: 'btn small', href: code ? `/teacher?room=${code}` : '/teacher' }, '← 回主持台'), h('button', { class: 'btn small', onclick: () => print() }, '🖨 列印'), h('button', { class: 'btn small', onclick: () => csv(R) }, '⬇ 下載 CSV')),
-      code && !demo && !blank ? h('div', { class: 'row' },
-        h('button', { class: 'btn small', onclick: async () => { await api('/api/host/anonymous', { code, on: !R.anonymous }); init(); } }, R.anonymous ? '顯示暱稱' : '改為匿名代號'),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: showText, onchange: (e) => { store.set('ctf:report:showText', e.target.checked); render(R); } }), '顯示學生同意分享的自由文字')) : null),
-    demo ? h('div', { class: 'demo-banner' }, '⚠ 模擬資料：這是虛構的示範數據，用來說明報告怎麼讀，不是真實教學成果，也不含任何真實學生。') : null,
-    blank ? h('div', { class: 'demo-banner' }, '這是空白報告樣例：課程開始後，數據會出現在對應欄位。') : null,
-    h('h1', {}, '教師報告｜色塊人城市・數位應變小隊'),
-    h('p', {}, `房間 ${R.room || '—'}｜${R.playerCount} 位學生、${R.groupCount} 組｜產生時間 ${new Date(R.generatedAt).toLocaleString('zh-TW')}${R.anonymous ? '｜匿名模式' : ''}`),
-    h('p', { class: 'muted' }, R.note),
+    h('h2', {}, '一、全隊協作'),
+    table(['隊伍', '人數', '第 1 門', '第 2 門', '第 3 門', '第 4 門', '目前卡在'], R.teams.map((t) => [t.name, t.size, ...t.levels.map((l) => (l.opened ? `✓${l.mins ? ` ${l.mins} 分` : ''}${l.assisted ? '（教師協助）' : ''}${l.blamed ? `（${l.blamed} 次想指認修改者）` : ''}` : '—')), t.escaped ? '已逃出' : t.stuck || '']), 'tbl'),
 
-    h('h2', {}, '一、學到了嗎？前後測（生活決策題，不考術語）'),
-    h('table', {}, h('thead', {}, h('tr', {}, ['學習成果', '入城（前測）', '離場新情境（後測）', '配對樣本', '由錯轉對', '選「不確定」前→後'].map((t) => h('th', {}, t)))),
-      h('tbody', {}, R.prePost.map((c) => h('tr', {}, h('td', {}, c.label), h('td', {}, `${pct(c.pre)}（n=${c.preN}）`), h('td', {}, `${pct(c.post)}（n=${c.postN}）`), h('td', {}, c.pairedN), h('td', {}, c.improved), h('td', {}, `${c.unsurePre} → ${c.unsurePost}`))))),
-    h('p', { class: 'muted' }, '後測使用今天沒出現過的情境（退款連結、客服要驗證碼、求職作品集），看是否能遷移。樣本數小時請謹慎解讀。'),
+    h('h2', {}, '二、各關中間步驟'),
+    h('div', { class: 'steps-grid' }, R.stepRates.map((lv) => h('div', { class: 'sheet' }, h('h3', {}, `第 ${lv.L} 關｜${lv.name}`),
+      h('ul', { class: 'bars' }, lv.steps.map((st) => h('li', {}, h('span', {}, st.name), h('span', { class: 'bar' }, h('i', { style: { width: st.n ? `${Math.round(st.ok / st.n * 100)}%` : '0' } })), h('small', {}, `${st.ok}/${st.n}`)))),
+      h('p', {}, h('b', {}, '教師可追問：'), lv.followUp ? `${lv.followUp} 人答對了，但還沒說清楚依據（或需要多次嘗試）。` : '目前沒有。'),
+      h('p', { class: 'muted' }, '小遊戲與替代模式：', Object.keys(lv.modes).length ? Object.entries(lv.modes).map(([k, v]) => `${MODE[k] || k} ${v} 人`).join('、') : '—')))),
 
-    h('h2', {}, '二、學習路徑：各活動的中間步驟'),
-    ...R.acts.map((a) => h('div', { style: { marginBottom: '.8rem' } },
-      h('b', {}, `${a.title}`), h('span', { class: 'muted' }, `　開始 ${a.groupsStarted} 組、完成 ${a.groupsDone} 組${a.assisted ? `（其中教師協助 ${a.assisted} 組）` : ''}、提示共 ${a.hintsUsed} 層${a.durations.length ? `、完成耗時：${summarizeDur(a.durations)}` : ''}`),
-      h('table', {}, h('thead', {}, h('tr', {}, ['步驟', '作答組數', '通過', '第一次就對', '修正後通過'].map((t) => h('th', {}, t)))),
-        h('tbody', {}, a.steps.map((s) => h('tr', {}, h('td', {}, s.name), h('td', {}, s.attempted), h('td', {}, s.passed), h('td', {}, s.firstTry), h('td', {}, s.revised)))))),
-    ),
+    h('h2', {}, '三、個人學習紀錄（教師授權檢視）'),
+    h('p', { class: 'muted' }, '格式：小遊戲模式／提交次數／提示級數／中間步驟／依據。標示「追問」的學生答對了，但依據還要再確認，不代表已精熟。'),
+    table(['學生', '隊伍', ...R.levels.map((l) => `第 ${l.n} 關`)], R.students.map((s) => [s.name, s.team, ...s.levels.map((l) => cell(l))]), 'tbl small'),
 
-    h('h2', {}, '三、常見誤區與建議追問'),
-    R.misconceptions.length ? h('table', {}, h('thead', {}, h('tr', {}, ['誤區', '次數', '出現在', '小組', '建議追問句'].map((t) => h('th', {}, t)))),
-      h('tbody', {}, R.misconceptions.map((m) => h('tr', {}, h('td', {}, m.name), h('td', {}, m.count), h('td', {}, m.acts.join('、')), h('td', {}, m.groups.join('、')), h('td', {}, m.ask))))) : h('p', {}, '目前沒有紀錄。'),
-
-    h('h2', {}, '四、完成了，但說明需要追問'),
-    R.explainFollow.length ? h('ul', {}, R.explainFollow.map((x) => h('li', {}, `${x.group}｜活動 ${x.act}｜「${x.step}」第一次說明不正確，嘗試 ${x.tries} 次後完成。請請他們用自己的話再說一次。`))) : h('p', {}, '目前沒有紀錄。'),
-
-    h('h2', {}, '五、需要關心的小組'),
-    R.followUps.length ? R.followUps.map((f) => h('div', { style: { marginBottom: '.5rem' } }, h('b', {}, `${f.group}（${f.members.join('、')}）`), h('ul', {}, f.items.map((i) => h('li', {}, `活動 ${i.act}：${i.issue}　→ 追問：${i.ask}`))))) : h('p', {}, '目前沒有紀錄。'),
-
-    h('h2', {}, '六、學生清單（未完成不等於答錯）'),
-    h('table', {}, h('thead', {}, h('tr', {}, ['學生', '小組', '前測 ✓✗?', '後測 ✓✗?', '新情境短答', '第一幕回顧', '第二幕回顧', '小組完成活動數'].map((t) => h('th', {}, t)))),
-      h('tbody', {}, R.students.map((s) => h('tr', {}, h('td', {}, s.name), h('td', {}, s.group), h('td', { class: 'mono' }, s.pre), h('td', { class: 'mono' }, s.post), h('td', {}, s.transferWritten), h('td', {}, s.reflect1), h('td', {}, s.reflect2), h('td', {}, `${s.actsDone}／9`))))),
-    h('p', { class: 'muted' }, '✓＝符合學習目標的選擇、✗＝其他選擇、?＝選「不確定」。題目順序：查證、驗證碼、分享同意。'),
-
-    showText ? h('div', {}, h('h2', {}, '七、學生同意分享的文字'), R.consentTexts.length ? h('ul', {}, R.consentTexts.map((t) => h('li', {}, h('b', {}, t.name), t.transfer ? h('div', {}, `新情境：${t.transfer}`) : null, t.learn ? h('div', {}, `學習回顧：${Object.values(t.learn).filter(Boolean).join('／')}`) : null))) : h('p', {}, '沒有學生同意分享文字。')) : h('p', { class: 'muted noprint' }, '（自由文字預設不顯示。勾選上方選項才會顯示「學生同意分享」的內容。）'),
-
-    h('h2', {}, '八、課程意見（匿名、不計分）'),
-    h('p', {}, `填寫 ${R.feedback.count} 人，其中 ${R.feedback.consented} 人同意分享文字。分類：${Object.entries(R.feedback.categories).map(([k, v]) => `${k} ${v}`).join('、') || '—'}`),
-    R.feedback.samples.length ? h('ul', {}, R.feedback.samples.map((s) => h('li', {}, `【${s.cat}】${s.text}`))) : null,
-
-    h('h2', {}, '附錄：學習成果對照'),
-    h('ol', {}, R.outcomes.map((o) => h('li', {}, o))),
-    code && !demo && !blank ? h('p', { class: 'muted noprint' }, '下課後若不需保存，請到主持台按「清除房間紀錄」。房間閒置 24 小時也會自動清除。') : null
-  );
+    h('h2', {}, '四、出口新情境與回饋'),
+    h('p', { class: 'muted' }, `題目：${R.questions.map((q) => q.text).join('／')}`),
+    showText ? studentText() : h('p', { class: 'muted' }, `學生文字預設隱藏（${R.students.filter((s) => s.exit && !s.exit.anonymous).length} 份具名、${R.anonFeedback.length} 份匿名）。按右上「顯示學生文字」檢視。`),
+    h('p', { class: 'muted noprint' }, demo ? '' : '下課後若不需保存，請到主持台「課後整理」清除房間紀錄。房間閒置 24 小時也會自動清除。'));
 }
-function summarizeDur(arr) { const c = {}; arr.forEach((d) => { c[d] = (c[d] || 0) + 1; }); return Object.entries(c).map(([k, v]) => `${k} ${v} 組`).join('、'); }
-
-function csv(R) {
-  const rows = [['學生', '小組', '前測', '後測', '新情境短答', '第一幕回顧', '第二幕回顧', '完成活動數']];
-  R.students.forEach((s) => rows.push([s.name, s.group, s.pre, s.post, s.transferWritten, s.reflect1, s.reflect2, s.actsDone]));
-  rows.push([]); rows.push(['活動', '步驟', '作答組數', '通過', '第一次就對', '修正後通過']);
-  R.acts.forEach((a) => a.steps.forEach((s) => rows.push([a.title, s.name, s.attempted, s.passed, s.firstTry, s.revised])));
-  rows.push([]); rows.push(['學習成果', '前測正確率', '前測 n', '後測正確率', '後測 n', '由錯轉對']);
-  R.prePost.forEach((c) => rows.push([c.label, pct(c.pre), c.preN, pct(c.post), c.postN, c.improved]));
-  rows.push([]); rows.push(['誤區', '次數', '活動', '小組', '建議追問']);
-  R.misconceptions.forEach((m) => rows.push([m.name, m.count, m.acts.join(' '), m.groups.join(' '), m.ask]));
-  const text = '﻿' + rows.map((r) => r.map((x) => `"${String(x ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-  a.download = `教師報告_${R.room || 'demo'}.csv`; a.click();
+function cell(l) {
+  if (!l.reached) return '—';
+  if (l.noCard) return '（未分到卡）';
+  const st = l.steps.map((x) => (x.ok ? '✓' : '·') + x.name).join(' ');
+  return h('div', { class: 'cell' }, h('div', {}, `${l.mini?.done ? MODE[l.mini.mode] : '未領卡'}／提交 ${l.submits}／提示 ${l.hint}`), h('div', { class: 'muted' }, st), l.followUp ? h('b', { class: 'warnline' }, '追問') : null, l.assisted ? h('small', {}, '（教師協助開門）') : null);
 }
-
-// 空白樣例
-function empty() {
-  const acts = 'ABCDEFGHI'.split('').map((k) => ({ key: k, title: `活動 ${k}`, groupsStarted: 0, groupsDone: 0, assisted: 0, steps: [{ name: '（步驟）', attempted: 0, passed: 0, firstTry: 0, revised: 0 }], hintsUsed: 0, durations: [] }));
-  return { room: '', generatedAt: Date.now(), playerCount: 0, groupCount: 0, note: '未完成不等於答錯；耗時以區間呈現，不做排名。', prePost: ['先暫停、用獨立管道查證', '不轉交驗證碼', '分享前確認同意與個資'].map((label) => ({ label, pre: null, post: null, preN: 0, postN: 0, pairedN: 0, improved: 0, unsurePre: 0, unsurePost: 0 })), acts, misconceptions: [], explainFollow: [], followUps: [], students: [], consentTexts: [], feedback: { count: 0, consented: 0, categories: {}, samples: [] }, outcomes: [] };
+function studentText() {
+  const named = R.students.filter((s) => s.exit && !s.exit.anonymous);
+  return h('div', { class: 'stack' },
+    table(['學生', '最確定的依據', '還困惑的地方', '新情境：會先做什麼', '方式'], named.map((s) => [s.name, s.exit.q1 || '', s.exit.q2 || '', s.exit.q3 || '', s.exit.via === 'voice' ? '語音' : s.exit.via === 'skip' ? '略過' : '文字'])),
+    h('h3', {}, '匿名回饋'), R.anonFeedback.length ? h('ul', {}, R.anonFeedback.map((f) => h('li', {}, [f.q1, f.q2, f.q3].filter(Boolean).join('／') || '（略過）'))) : h('p', { class: 'muted' }, '沒有匿名回饋。'),
+    h('h3', {}, '常見改善建議（「還困惑」彙整）'), h('ul', {}, [...named.map((s) => s.exit.q2), ...R.anonFeedback.map((f) => f.q2)].filter(Boolean).map((x) => h('li', {}, x))));
 }
-// 模擬數據（明確標示，不冒充真實成果）
+function table(head, rows, cls = 'tbl') {
+  return h('div', { class: 'tablewrap' }, h('table', { class: cls }, h('thead', {}, h('tr', {}, head.map((x) => h('th', {}, x)))), h('tbody', {}, rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c)))))));
+}
+function csv() {
+  const rows = [['學生', '隊伍', '關卡', '編號', '小遊戲模式', '提交次數', '提示級數', ...['步驟1', '步驟2', '步驟3', '步驟4', '步驟5'], '依據', '追問']];
+  for (const s of R.students) for (const l of s.levels) {
+    if (!l.reached || l.noCard) continue;
+    const st = l.steps.map((x) => `${x.name}:${x.ok ? '✓' : '—'}`); while (st.length < 5) st.push('');
+    rows.push([s.name, s.team, l.L, l.no, MODE[l.mini?.mode] || '', l.submits, l.hint, ...st, l.basis?.ok ? (l.basis.teacher ? '口頭' : '✓') : '—', l.followUp ? '是' : '']);
+  }
+  const text = '﻿' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: `學習報告_${R.code || '示範'}.csv` }); a.click();
+}
+// 模擬資料（明確標示，不含真實學生）
 function simulated() {
-  const R = empty(); R.room = 'DEMO'; R.playerCount = 12; R.groupCount = 3;
-  R.prePost = [
-    { label: '先暫停、用獨立管道查證', pre: 0.42, post: 0.83, preN: 12, postN: 12, pairedN: 12, improved: 5, unsurePre: 3, unsurePost: 1 },
-    { label: '不轉交驗證碼', pre: 0.58, post: 0.92, preN: 12, postN: 12, pairedN: 12, improved: 4, unsurePre: 2, unsurePost: 0 },
-    { label: '分享前確認同意與個資', pre: 0.33, post: 0.75, preN: 12, postN: 12, pairedN: 12, improved: 5, unsurePre: 4, unsurePost: 1 }];
-  const names = { A: ['郵件欄位分類', '時間線標記', '已知／推測／待查', '決定句'], E: ['第 1 排燈板重建', '第 1 排位值加總', '第 1 排查 ASCII', '解釋為何合併有用'], G: ['四組字母對照', '設定字母輪', '解密'] };
-  R.acts = R.acts.map((a) => ({ ...a, title: `活動 ${a.key}`, groupsStarted: 3, groupsDone: a.key === 'I' ? 2 : 3, hintsUsed: 2, durations: ['5–10 分鐘', '5–10 分鐘', '10–15 分鐘'],
-    steps: (names[a.key] || ['步驟一', '步驟二', '步驟三']).map((n, i) => ({ name: n, attempted: 3, passed: 3, firstTry: i === 0 ? 1 : 2, revised: i === 0 ? 2 : 1 })) }));
-  R.misconceptions = [
-    { name: '把顯示名稱當成已驗證的身分', count: 3, acts: ['C'], groups: ['第 1 組', '第 3 組'], ask: '「如果我把我的暱稱改成校長，你會相信我是校長嗎？」' },
-    { name: '只用一組字母就推位移，沒有檢查全字', count: 2, acts: ['G'], groups: ['第 2 組'], ask: '「如果第二組字母的格數不一樣，代表什麼？」' },
-    { name: '把 Base64 當成加密', count: 1, acts: ['F'], groups: ['第 3 組'], ask: '「拆開信封時，你們有用到金鑰嗎？」' }];
-  R.explainFollow = [{ group: '第 2 組', act: 'E', step: '解釋為何合併有用', tries: 2 }];
-  R.followUps = [{ group: '第 3 組', members: ['學生 9', '學生 10', '學生 11', '學生 12'], items: [{ act: 'C', issue: '在原群組追問身分', ask: '「回答你的人，和發訊息的是同一個帳號嗎？」' }] }];
-  R.students = Array.from({ length: 12 }, (_, i) => ({ name: `學生 ${i + 1}`, group: `第 ${Math.floor(i / 4) + 1} 組`, pre: ['✗✓?', '✓✓✗', '?✗✗', '✓✓✓'][i % 4], post: ['✓✓✓', '✓✓✗', '✓✓✓', '✓✓✓'][i % 4], transferWritten: '是', reflect1: '3/3', reflect2: i % 3 ? '3/3' : '2/3', actsDone: i < 8 ? 9 : 8 }));
-  R.feedback = { count: 12, consented: 6, categories: { 投入: 4, 困惑: 1, 建議: 1 }, samples: [{ cat: '投入', text: '（模擬）打電話給學姊那段很像真的。' }, { cat: '困惑', text: '（模擬）一開始不知道要先展開寄件資訊。' }] };
-  R.outcomes = ['（示範）學習成果對照請見正式報告附錄。'];
-  return R;
+  const names = ['示範甲', '示範乙', '示範丙', '示範丁', '示範戊', '示範己'];
+  const mk = (L, ok, f) => ({ L, reached: true, no: 1, mini: { done: true, mode: f % 3 === 0 ? 'slow' : 'normal' }, submits: ok ? 1 + (f % 2) : 3, hint: f % 3, steps: [['a', '中間步驟一'], ['b', '中間步驟二'], ['slot', '放上黑板'], ['basis', '說出依據']].map(([k, name], i) => ({ k, name, ok: ok || i < 1 })), basis: { ok, tries: ok ? 1 : 2 }, followUp: f === 2 && L === 3 });
+  const students = names.map((n, i) => ({ name: n, team: i < 3 ? '第 1 隊' : '第 2 隊', levels: [1, 2, 3, 4].map((L) => mk(L, !(i === 4 && L >= 3), i)), exit: i % 2 ? { q1: '黑板的編號提醒我放對位置', q2: '字母輪方向一開始搞混', q3: '先從原本存的官網或電話查證' } : null }));
+  return { code: '示範', generatedAt: Date.now(), anonymous: false, playerCount: 6, students, questions: [{ text: '這次哪個動作讓你最確定答案有依據？' }, { text: '哪個工具或說明還讓你困惑？' }, { text: '下次收到陌生連結或要公開一張照片，你會先做什麼？' }],
+    teams: [{ name: '第 1 隊', size: 3, escaped: true, levels: [1, 2, 3, 4].map((L) => ({ L, opened: true, mins: 8 + L })), stuck: null }, { name: '第 2 隊', size: 3, escaped: false, levels: [1, 2, 3, 4].map((L) => ({ L, opened: L < 3, mins: L < 3 ? 10 : null })), stuck: '第 3 關：黑板（4/6 格正確）' }],
+    stepRates: [1, 2, 3, 4].map((L) => ({ L, name: ['Base64', '二進位＋ASCII', '摩斯碼＋凱薩密碼', '隱寫術'][L - 1], steps: [{ name: '中間步驟一', n: 6, ok: 6 }, { name: '中間步驟二', n: 6, ok: L === 3 ? 4 : 6 }, { name: '放上黑板', n: 6, ok: L >= 3 ? 5 : 6 }, { name: '說出依據', n: 6, ok: 5 }], modes: { normal: 4, slow: 2 }, followUp: L === 3 ? 1 : 0 })),
+    levels: [1, 2, 3, 4].map((n) => ({ n })), anonFeedback: [{ q1: '解碼器', q2: '對比要拉多高', q3: '先問作者' }] };
 }
-
-async function init() {
-  try { render(await load()); } catch (e) { $('#rep').innerHTML = ''; $('#rep').append(h('h1', {}, '無法產生報告'), h('p', {}, e.message), h('a', { class: 'btn', href: '/teacher/report?demo=1' }, '看模擬數據示範'), ' ', h('a', { class: 'btn', href: '/teacher/report?blank=1' }, '看空白樣例')); }
-}
-init();
+load().then((j) => { R = j; render(); }).catch((e) => { const rep = $('#rep'); rep.innerHTML = ''; rep.append(h('h1', {}, '無法產生報告'), h('p', {}, e.message), h('a', { class: 'btn', href: '/teacher' }, '回主持台')); });

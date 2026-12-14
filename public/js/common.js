@@ -21,6 +21,12 @@ export function h(tag, attrs = {}, ...children) {
 
 export const qs = new URLSearchParams(location.search);
 
+// 畫面組裝時常有「這一段可能沒有」：append 自動略過 null／false，也接受陣列
+for (const m of ['append', 'replaceChildren']) {
+  const orig = Element.prototype[m];
+  Element.prototype[m] = function (...xs) { return orig.apply(this, xs.flat(Infinity).filter((x) => x != null && x !== false)); };
+}
+
 export async function api(path, body) {
   let r;
   try {
@@ -226,6 +232,7 @@ export const morsePretty = (m) => m.replace(/\./g, '·').replace(/-/g, '－').sp
 export function playMorse(code, { onLight, unit = 260, freq = 330 } = {}) {
   let t = 0; const timers = [];
   for (const c of code) {
+    if (c === ' ') { t += unit * 2; continue; } // 字母之間多停一下
     const dur = c === '.' ? unit : unit * 3;
     timers.push(setTimeout(() => { onLight?.(true, c); tone(freq, dur / 1000, { vol: 0.1 }); }, t));
     timers.push(setTimeout(() => onLight?.(false, c), t + dur));

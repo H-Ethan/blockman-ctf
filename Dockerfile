@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json ./
 COPY server ./server
 COPY public ./public
-COPY private-assets ./private-assets
+COPY teacher ./teacher
 RUN mkdir -p data && chown node:node data
 USER node
 ENV PORT=3000 HOST=0.0.0.0

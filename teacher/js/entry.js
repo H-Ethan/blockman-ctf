@@ -57,23 +57,23 @@ function renderEntry(info, want, msg) {
   h('div', { class: 'field' }, h('label', { for: 'rk' }, '主持密鑰'), rk),
   h('button', { class: 'btn', type: 'submit' }, '恢復主持'));
 
-  const mine = info.rooms.length ? h('section', { class: 't3-card stack' }, h('h2', {}, '這個瀏覽器主持中的房間'),
-    h('ul', { class: 't3-roomlist' }, info.rooms.map((r) => h('li', {},
+  const mine = info.rooms.length ? h('section', { class: 't-card stack' }, h('h2', {}, '這個瀏覽器主持中的房間'),
+    h('ul', { class: 't-roomlist' }, info.rooms.map((r) => h('li', {},
       h('div', {}, h('b', { class: 'mono' }, r.code), h('span', { class: 'muted' }, `　${r.players} 位學生・${r.ended ? '已結束' : r.seg}`)),
       h('a', { class: 'btn small', href: '/teacher?room=' + r.code }, '打開主持台'))))) : null;
 
-  app.append(h('main', { class: 't3-entry' },
-    h('header', { class: 't3-entry-head' },
-      h('p', { class: 't3-kicker' }, '色塊人城市・數位應變小隊'),
+  app.append(h('main', { class: 't-entry' },
+    h('header', { class: 't-entry-head' },
+      h('p', { class: 't-kicker' }, '色塊人城市｜密室逃脫'),
       h('h1', {}, '教師專用入口'),
-      h('p', { class: 't3-notice' }, '這裡提供教師建立和主持課程。學生請回到 ', h('a', { href: '/' }, '學生入口'), '，輸入老師給的加入碼。')),
+      h('p', { class: 't-notice' }, '這裡提供教師建立和主持課程。學生請回到 ', h('a', { href: '/' }, '學生入口'), '，輸入老師給的加入碼。')),
     want && !info.rooms.some((r) => r.code === want) ? h('div', { class: 'feedback info' }, `這個瀏覽器沒有房間 ${want} 的主持權限。換了裝置的話，請用下方「恢復主持」輸入主持密鑰。`) : null,
     fb,
     mine,
-    h('div', { class: 't3-entry-grid' },
-      h('section', { class: 't3-card stack' }, h('h2', {}, '開新課程'), h('p', { class: 'muted' }, '建立後會拿到學生加入碼、QR Code 和投影畫面。'), create),
-      h('section', { class: 't3-card stack' }, h('h2', {}, '換裝置繼續主持'), h('p', { class: 'muted' }, '在原本的主持台按「顯示主持密鑰」，抄下後在這裡輸入。'), resume)),
-    h('p', { class: 'muted t3-foot' }, '主持權限存在這個瀏覽器的安全 Cookie 裡，不會出現在網址上。用公用電腦主持完請按主持台右上角「登出」。')));
+    h('div', { class: 't-entry-grid' },
+      h('section', { class: 't-card stack' }, h('h2', {}, '開新課程'), h('p', { class: 'muted' }, '建立後會拿到學生加入碼、QR Code 和投影畫面。'), create),
+      h('section', { class: 't-card stack' }, h('h2', {}, '換裝置繼續主持'), h('p', { class: 'muted' }, '在原本的主持台按「顯示主持密鑰」，抄下後在這裡輸入。'), resume)),
+    h('p', { class: 'muted t-foot' }, '主持權限存在這個瀏覽器的安全 Cookie 裡，不會出現在網址上。用公用電腦主持完請按主持台右上角「登出」。')));
 }
 
 migrateLegacy().finally(() => boot());

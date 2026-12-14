@@ -1,4 +1,4 @@
-// 《色塊人城市・數位應變小隊》伺服器（Node.js 18+，零外部套件）
+// 《色塊人城市｜密室逃脫》伺服器（Node.js 18+，零外部套件）
 // 學生端在 public/；教師端在 teacher/，只發給持有教師工作階段（HttpOnly Cookie）的瀏覽器。
 // 即時通訊：Server-Sent Events（下行）＋ JSON POST（上行），校內網路與手機都穩定。
 'use strict';
@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const game = require('./game');
+const posterGen = require('./poster');
 
 // ───────── 設定 ─────────
 const ROOT = path.join(__dirname, '..');
@@ -19,7 +20,6 @@ const DATA_FILE = path.resolve(ROOT, process.env.DATA_FILE || 'data/rooms.json')
 const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
 const ROOM_TTL_H = Number(process.env.ROOM_TTL_HOURS || 24);
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const PRIVATE_ASSETS = path.join(ROOT, 'private-assets');
 const TEACHER_DIR = path.join(ROOT, 'teacher');
 // 選用：設定後，建立正式房間需要輸入這組教師通行碼（建議部署到公開網路時設定）
 const TEACHER_PASSCODE = process.env.TEACHER_PASSCODE || '';
@@ -41,7 +41,7 @@ let saveTimer = null;
 function loadRooms() {
   try {
     const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-    for (const r of raw.rooms || []) if (r.version === 2) rooms.set(r.code, r); // 舊版資料不載入
+    for (const r of raw.rooms || []) if (r.version === 3) rooms.set(r.code, r); // 舊版資料不載入
     console.log(`已載入 ${rooms.size} 個房間`);
   } catch { /* 首次啟動 */ }
 }
@@ -93,19 +93,6 @@ function broadcast(code) {
 function sseSend(res, event, data) {
   try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* 已斷線 */ }
 }
-
-// 位置同步（只是好玩，不影響任何進度）
-const posDirty = new Set();
-setInterval(() => {
-  for (const code of posDirty) {
-    const room = rooms.get(code);
-    if (!room) continue;
-    const om = onlineMap(code);
-    const list = Object.values(room.players).filter((p) => om.get(p.id)).map((p) => [p.id, Math.round(p.x), Math.round(p.y)]);
-    for (const c of clients.get(code) || []) if (!c.lite) sseSend(c.res, 'pos', list);
-  }
-  posDirty.clear();
-}, 250);
 
 setInterval(() => {
   for (const set of clients.values()) for (const c of set) { try { c.res.write(': ping\n\n'); } catch { } }
@@ -230,8 +217,8 @@ function sendFile(res, file, cache) {
 }
 function teacherOnlyPage(res) {
   res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(`<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>此頁提供教師使用</title><link rel="stylesheet" href="/css/style.css"></head>
-<body><main class="gate card stack"><h1>此頁提供教師使用</h1><p>請返回學生入口，輸入老師給的房間加入碼。</p><p><a class="btn primary big" href="/">返回學生入口</a></p><p class="muted">老師請從 <a href="/teacher">教師專用入口</a> 建立或恢復房間後再開啟。</p></main></body></html>`);
+  res.end(`<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>此頁提供教師使用</title><link rel="stylesheet" href="/css/room.css"></head>
+<body><main class="panel stack" style="max-width:34rem;margin:3rem auto;text-align:center"><h1>此頁提供教師使用</h1><p>請返回學生入口，輸入老師給的房間加入碼。</p><p><a class="btn primary big" href="/">返回學生入口</a></p><p class="muted">老師請從 <a href="/teacher">教師專用入口</a> 建立或恢復房間後再開啟。</p></main></body></html>`);
 }
 // 舊網址改到新位置
 const LEGACY = { '/teacher.html': '/teacher', '/report.html': '/teacher/report', '/guide.html': '/teacher/guide', '/projector.html': '/teacher/projector', '/cheatsheet.html': '/teacher/guide' };
@@ -294,28 +281,26 @@ async function handleApi(req, res, url) {
     return send(res, 200, { publicUrl: PUBLIC_URL || null, lan: lanAddresses().map((ip) => `http://${ip}:${PORT}`), port: PORT });
   }
 
-  // 圖片：依小組進度授權，只發給被分配到該題組的玩家
+  // 圖片：示範練習圖公開；正式海報只發給第 4 關已領卡的玩家，或主持這個房間的教師
   if (parts[1] === 'img' && req.method === 'GET') {
+    if (parts[2] === 'practice') { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=3600' }); return res.end(posterGen.practice()); }
+    if (parts[2] !== 'poster') throw new game.GameError('找不到圖片', 404);
     const room = getRoom(q.code);
-    const p = authPlayer(room, q.pid, q.token);
-    const g = game.groupOf(room, p);
-    if (!g) throw new game.GameError('還沒有小組', 403);
-    const v = game.variantOf(g);
-    const kind = parts[2];
-    const reachedH = g.evidence.includes('art') && game.isOpen(room, 'H');
-    let file;
-    if (kind === 'archive') {
-      if (!reachedH) throw new game.GameError('還沒取得作品名。', 403);
-      const name = String(q.name || '');
-      if (name === v.art) file = `${v.id}-archive.png`;
-      else if (['STAR', 'MOON'].includes(name)) file = `decoy-${name}.png`;
-      else throw new game.GameError('背包裡沒有這張圖', 404);
-    } else if (kind === 'v1' || kind === 'v2') {
-      if (!reachedH) throw new game.GameError('還沒到藝廊。', 403);
-      file = `${v.id}-${kind}.png`;
-    } else throw new game.GameError('找不到圖片', 404);
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600' });
-    return fs.createReadStream(path.join(PRIVATE_ASSETS, file)).on('error', () => res.end()).pipe(res);
+    let ds, n;
+    if (q.gid) {
+      authHost(req, room);
+      const t = room.teams.find((x) => x.id === q.gid); const lv = t?.levels[4];
+      if (!lv?.alloc) throw new game.GameError('這一隊還沒到第 4 關', 404);
+      ({ ds, n } = lv.alloc);
+    } else {
+      const p = authPlayer(room, q.pid, q.token);
+      const t = game.teamOf(room, p); const lv = t && t.level === 4 ? game.ensureLevel(room, t) : null;
+      if (!lv) throw new game.GameError('還沒到海報牆。', 403);
+      if (!game.cardNos(lv, p.id).some((no) => game.miniDone(lv, no))) throw new game.GameError('先完成小遊戲，領取你的海報區域卡。', 403);
+      ({ ds, n } = lv.alloc);
+    }
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(posterGen.poster(ds, n));
   }
 
   // 教師報告（教師工作階段）
@@ -326,7 +311,7 @@ async function handleApi(req, res, url) {
   }
   // 教師：目前這個瀏覽器主持的房間
   if (parts[1] === 'teacher' && parts[2] === 'rooms' && req.method === 'GET') {
-    return send(res, 200, { needPasscode: !!TEACHER_PASSCODE, rooms: teacherRooms(req).map((r) => ({ code: r.code, createdAt: r.createdAt, players: Object.keys(r.players).length, seg: game.segTitle(r), ended: !!r.ended })) });
+    return send(res, 200, { needPasscode: !!TEACHER_PASSCODE, rooms: teacherRooms(req).map((r) => ({ code: r.code, createdAt: r.createdAt, players: Object.keys(r.players).length, seg: game.stageMeta(r).title, ended: !!r.ended })) });
   }
   // 教師：顯示主持密鑰（換裝置恢復房間用）
   if (parts[1] === 'teacher' && parts[2] === 'key' && req.method === 'GET') {
@@ -350,9 +335,12 @@ async function handleApi(req, res, url) {
     rooms.set(code, room);
     const out = { code, mode };
     if (mode === 'practice') {
-      const nick = game.sanitizeNick(body.nickname) || '試玩者';
-      const p = game.newPlayer(room, nick, body.avatar);
-      out.player = { id: p.id, token: p.token };
+      // 單人試玩：一台裝置操作三位虛擬隊員（可切換視角），使用獨立測試資料
+      room.settings.teamSize = 3;
+      const nick = game.sanitizeNick(body.nickname) || '試玩';
+      const looks = [['#ffd166', '#4cc9f0'], ['#ffadad', '#f72585'], ['#caffbf', '#7209b7']];
+      out.players = [1, 2, 3].map((i) => { const p = game.newPlayer(room, `${nick}${i}`, { head: looks[i - 1][0], body: looks[i - 1][1] }); p.avatarDone = true; return { id: p.id, token: p.token }; });
+      out.player = out.players[0];
     } else grantHost(req, res, room);
     touch(room);
     return send(res, 200, out);
@@ -417,11 +405,6 @@ async function handleApi(req, res, url) {
     const room = getRoom(body.code);
     const p = authPlayer(room, body.pid, body.token);
     const action = parts[2];
-    if (action === 'move') {
-      const x = Number(body.x), y = Number(body.y);
-      if (Number.isFinite(x) && Number.isFinite(y)) { p.x = Math.max(0, Math.min(3000, x)); p.y = Math.max(0, Math.min(3000, y)); posDirty.add(room.code); }
-      return send(res, 200, { ok: true });
-    }
     if (action === 'avatar') {
       p.avatar = game.sanitizeAvatar(body.avatar);
       if (body.done) p.avatarDone = true;
@@ -432,12 +415,12 @@ async function handleApi(req, res, url) {
       // 單人試玩：玩家自己推進段落（只限試玩房）
       if (room.mode !== 'practice') throw new game.GameError('此功能提供教師使用。', 403);
       const op = String(body.op || '');
-      if (!['demo', 'start', 'next'].includes(op)) throw new game.GameError('未知的動作', 404);
+      if (!['demo', 'start', 'next', 'pass'].includes(op)) throw new game.GameError('未知的動作', 404);
       const r = game.hostAction(room, op, body);
       touch(room);
       return send(res, 200, { ok: true, ...r });
     }
-    if (action === 'act' || action === 'hint') rateLimit(p.id, 60, 10000);
+    rateLimit(p.id, 80, 10000);
     const r = game.playerAction(room, p, action, body);
     touch(room);
     return send(res, 200, r);
@@ -463,7 +446,7 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   loadRooms();
   server.listen(PORT, HOST, () => {
-    console.log(`\n《色塊人城市・數位應變小隊》已啟動：http://localhost:${PORT}`);
+    console.log(`\n《色塊人城市｜密室逃脫》已啟動：http://localhost:${PORT}`);
     for (const u of lanAddresses()) console.log(`  校內其他裝置請用：http://${u}:${PORT}`);
     if (PUBLIC_URL) console.log(`  對外網址：${PUBLIC_URL}`);
     console.log('');

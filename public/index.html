@@ -3,60 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1d1b33">
-<title>色塊人城市・數位應變小隊</title>
+<meta name="theme-color" content="#0e1319">
+<title>色塊人城市｜密室逃脫</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/css/style.css">
-<link rel="stylesheet" href="/css/ui3.css">
+<link rel="stylesheet" href="/css/room.css">
 </head>
-<body>
-<main class="home3">
-  <div class="home3-inner">
-    <canvas id="hero" class="home3-hero" width="360" height="150" aria-hidden="true"></canvas>
-    <h1>色塊人城市・數位應變小隊</h1>
-    <p class="home3-sub">城市創作節今晚開幕。一封合作郵件、一則冒充訊息、一張版本不明的明信片，等你和小隊一起查清楚。</p>
-
-    <form id="join" class="join3 card" aria-labelledby="join-h">
-      <h2 id="join-h" class="sr-only">加入遊戲</h2>
-      <div class="field"><label for="code">1. 房間加入碼</label><input class="input mono big-input" id="code" inputmode="numeric" autocomplete="off" placeholder="老師給的 4 位數字" maxlength="8" required></div>
-      <div class="field"><label for="nick">2. 暱稱（請勿使用真名）</label><input class="input big-input" id="nick" maxlength="12" autocomplete="off" placeholder="例如 小藍" required></div>
-      <button class="btn primary big join3-go" type="submit">進入城市</button>
-      <div class="feedback" id="join-fb" role="status" aria-live="polite"></div>
-      <p class="join3-note">不需要英文、程式或電腦經驗。遊戲不會要求真實密碼、驗證碼、電話或照片。</p>
-    </form>
-
-    <p class="home3-alt"><button type="button" class="linkbtn light" id="practice">沒有加入碼？一個人先試玩</button></p>
-    <footer class="home3-foot"><a href="/teacher" class="teacher-link">教師專用入口</a></footer>
+<body class="room home">
+<main class="home-main">
+  <div class="home-hero" aria-hidden="true">
+    <div class="siren"></div>
+    <div class="door"><div class="leaf l"></div><div class="leaf r"></div><div class="lock">🔒</div></div>
   </div>
+  <p class="home-kicker">⚠ 展演中心安全封鎖中</p>
+  <h1>色塊人城市｜密室逃脫</h1>
+  <p class="home-sub">暴雨讓展演中心停電，你們被困在地下控制室。四道門的通行碼被拆成好幾份，每個人只拿到一部分。一起解開它。</p>
+
+  <form id="join" class="panel join" aria-labelledby="join-h">
+    <h2 id="join-h" class="sr-only">加入遊戲</h2>
+    <div class="field"><label for="code">1. 房間加入碼</label><input class="input big mono" id="code" inputmode="numeric" autocomplete="off" placeholder="老師給的 4 位數字" maxlength="8" required></div>
+    <div class="field"><label for="nick">2. 暱稱（請勿使用真名）</label><input class="input big" id="nick" maxlength="12" autocomplete="off" placeholder="例如 小藍" required></div>
+    <button class="btn primary big wide" type="submit">進入控制室</button>
+    <div class="feedback" id="fb" role="status" aria-live="polite"></div>
+    <p class="tip">不需要英文、程式或電腦經驗。遊戲不會要求真實密碼、驗證碼、電話或照片。</p>
+  </form>
+
+  <p><button type="button" class="linkbtn" id="practice">沒有加入碼？一個人試玩（可切換三位隊員視角）</button></p>
+  <footer class="home-foot"><a href="/teacher" class="teacher-link">教師專用入口</a></footer>
 </main>
 <script type="module">
-import { $, api, qs, store, drawBlockman } from '/js/common.js';
-// 首頁小插圖：三個色塊人
-const c = $('#hero').getContext('2d');
-[['#ffd166', '#4cc9f0', '#3a3a5c', 'short'], ['#ffadad', '#f72585', '#264653', 'pony'], ['#caffbf', '#7209b7', '#6d597a', 'cap']].forEach(([head, body, feet, hair], i) =>
-  drawBlockman(c, 90 + i * 90, 140, 40, { head, body, feet, hair, face: 'smile', acc: 'none', pattern: 'none' }, { facing: i === 2 ? -1 : 1 }));
+import { $, api, qs, store } from '/js/common.js';
 const pre = (qs.get('room') || '').toUpperCase();
 if (pre) $('#code').value = pre;
 $('#nick').value = store.get('ctf:nick', '');
 (pre ? $('#nick') : $('#code')).focus();
-const fb = $('#join-fb');
+const fb = $('#fb');
 $('#join').onsubmit = async (e) => {
   e.preventDefault();
   const code = $('#code').value.normalize('NFKC').trim().toUpperCase();
-  fb.className = 'feedback info'; fb.textContent = '正在進入城市…';
+  fb.className = 'feedback info'; fb.textContent = '正在進入控制室…';
   try {
     const old = store.get(`ctf:cred:${code}`);
     let r = null;
     if (old) { try { r = await api('/api/join', { code, pid: old.id, token: old.token }); } catch { r = null; } }
     if (!r) r = await api('/api/join', { code, nickname: $('#nick').value });
-    store.set(`ctf:cred:${code}`, { id: r.id, token: r.token }); store.set('ctf:nick', $('#nick').value);
+    store.set(`ctf:cred:${code}`, { id: r.id, token: r.token }); store.del(`ctf:creds:${code}`); store.set('ctf:nick', $('#nick').value);
     location.href = '/play?room=' + encodeURIComponent(code);
   } catch (err) { fb.className = 'feedback no'; fb.textContent = err.message; }
 };
 $('#practice').onclick = async () => {
-  fb.className = 'feedback info'; fb.textContent = '正在建立試玩房間…';
-  try { const r = await api('/api/rooms', { mode: 'practice', nickname: $('#nick').value || '試玩者' }); store.set(`ctf:cred:${r.code}`, { id: r.player.id, token: r.player.token }); location.href = '/play?room=' + r.code; }
-  catch (e) { fb.className = 'feedback no'; fb.textContent = e.message; }
+  fb.className = 'feedback info'; fb.textContent = '正在準備試玩房間…';
+  try {
+    const r = await api('/api/rooms', { mode: 'practice', nickname: $('#nick').value || '試玩' });
+    store.set(`ctf:creds:${r.code}`, r.players); store.set(`ctf:who:${r.code}`, 0);
+    location.href = '/play?room=' + r.code;
+  } catch (e) { fb.className = 'feedback no'; fb.textContent = e.message; }
 };
 </script>
 </body>

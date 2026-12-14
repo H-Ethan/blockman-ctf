@@ -1,417 +1,543 @@
-// 房間、段落、分組與角色輪替、權限視圖、學習紀錄
+// 《色塊人城市｜密室逃脫》遊戲狀態（伺服器是唯一真相）
+// 房間 → 隊伍（3–6 人，編號依加入順序）→ 每關：小遊戲 → 個人卡 → 解碼 → 共用黑板 → 依據句 → 開門
 'use strict';
 const crypto = require('crypto');
-const K = require('./content');
-const { ACTS, DEPS, OUTPUTS, evidenceView, grant, MISCONCEPTIONS, STEP_NAMES, ActError, cleanText } = require('./acts');
+const LV = require('./levels');
+const { LEVELS, INTRO, EXIT, pieces, norm } = LV;
+const { readRegion } = require('./poster');
 
-const SEG_KEYS = K.SEGMENTS.map((s) => s.key);
-const ACT_KEYS = Object.keys(ACTS);
-const rand = (n) => crypto.randomBytes(n).toString('base64url');
+class GameError extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
+const rand = (n = 16) => crypto.randomBytes(n).toString('base64url');
 const now = () => Date.now();
-class GameError extends Error { constructor(m, s = 400) { super(m); this.status = s; } }
+const clip = (s, n) => String(s ?? '').normalize('NFKC').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 
-// ───────── 建立 ─────────
-function newRoom(code, mode) {
+// ───────── 房間與玩家 ─────────
+function newRoom(code, mode = 'live') {
   return {
-    code, mode, hostToken: rand(18), createdAt: now(), lastActivity: now(), version: 2,
-    seg: 0, segPhase: 'guide', paused: false, replayNonce: 0, muteAll: false, anonymous: false, ended: false,
-    hint: {}, extra: {}, demoStep: 0, segStart: now(), classStart: null,
-    seatSeq: 0, groupSeq: 0, players: {}, groups: {}, events: []
+    version: 3, code, mode, hostToken: rand(18), hostSessions: [], createdAt: now(), lastActivity: now(), ended: false,
+    stage: 0, phase: 'brief', demoStep: -1, paused: false, muteAll: false, replayNonce: 0, classHint: {}, extra: {}, stageStart: now(), classStart: null,
+    settings: { teamSize: 4, allowHelp: false, selfPace: false, anonymous: false },
+    players: {}, teams: [], seq: 0, anonFeedback: []
   };
 }
-
-const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const AV_OPTS = {
-  hair: ['none', 'short', 'pony', 'spiky', 'cap', 'bun'],
-  face: ['smile', 'wink', 'wow', 'cool', 'calm'],
-  acc: ['none', 'glasses', 'headset', 'bow', 'scarf'],
-  pattern: ['none', 'stripes', 'dots', 'check', 'star']
-};
+function sanitizeNick(s) { const n = clip(s, 12); return n || null; }
+const COLORS = /^#[0-9a-f]{6}$/i;
 function sanitizeAvatar(a) {
-  const d = { head: '#ffd166', body: '#4cc9f0', feet: '#3a3a5c', hair: 'short', face: 'smile', acc: 'none', pattern: 'none', drawing: null };
-  if (!a || typeof a !== 'object') return d;
-  for (const k of ['head', 'body', 'feet']) if (typeof a[k] === 'string' && COLOR_RE.test(a[k])) d[k] = a[k];
-  for (const [k, opts] of Object.entries(AV_OPTS)) if (opts.includes(a[k])) d[k] = a[k];
-  // 自由畫布：只接受小尺寸 PNG data URL（不接受照片上傳）
-  if (typeof a.drawing === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(a.drawing) && a.drawing.length < 24000) d.drawing = a.drawing;
-  return d;
+  a = a || {};
+  const pick = (v, d) => (COLORS.test(v || '') ? v : d);
+  return { head: pick(a.head, '#ffd166'), body: pick(a.body, '#4cc9f0'), feet: pick(a.feet, '#3a3a5c'),
+    hair: ['short', 'pony', 'cap', 'bun', 'none'].includes(a.hair) ? a.hair : 'short', face: ['smile', 'wow', 'cool', 'calm'].includes(a.face) ? a.face : 'smile', acc: 'none', pattern: 'none' };
 }
-function sanitizeNick(n) {
-  return typeof n === 'string' ? n.normalize('NFKC').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 12) : '';
-}
-
-function newGroup(room) {
-  const n = ++room.groupSeq;
-  const g = { id: 'g' + n, name: `第 ${n} 組`, members: [], variant: (n - 1) % K.VARIANTS.length, acts: {}, evidence: ['contacts'], assisted: {}, createdAt: now() };
-  room.groups[g.id] = g;
-  return g;
-}
-function autoGroup(room) {
-  // 依加入順序：最新一組未滿 4 人就加入，否則開新組
-  const gs = Object.values(room.groups).sort((a, b) => a.createdAt - b.createdAt);
-  const last = gs[gs.length - 1];
-  if (last && last.members.length < 4) return last;
-  return newGroup(room);
+function newTeam(room) {
+  const id = 'g' + (room.teams.length + 1);
+  const t = { id, name: `第 ${room.teams.length + 1} 隊`, members: [], order: [], level: 1, levels: {}, escaped: false, doorNonce: 0, log: [] };
+  room.teams.push(t); return t;
 }
 function newPlayer(room, nickname, avatar) {
-  const p = {
-    id: 'p' + rand(5).replace(/[-_]/g, 'x'), token: rand(24), nickname, avatar: sanitizeAvatar(avatar), seat: room.seatSeq++,
-    joinedAt: now(), joinedSeg: room.seg, x: 0, y: 0, gid: null,
-    tutorial: {}, pre: null, post: null, learn: null, feedback: null, consent: false, reflect: {}, pressure: null, avatarDone: false
-  };
-  room.players[p.id] = p;
-  const g = autoGroup(room); g.members.push(p.id); p.gid = g.id;
+  const id = 'p' + (++room.seq) + rand(3);
+  const p = { id, token: rand(18), nickname, avatar: sanitizeAvatar(avatar), avatarDone: false, teamId: null, joinedAt: now(), active: true, exit: null };
+  room.players[id] = p;
+  autoTeam(room, p);
   return p;
 }
+function autoTeam(room, p) {
+  const size = room.settings.teamSize;
+  let t = room.teams.find((x) => x.members.length < size);
+  if (!t) t = newTeam(room);
+  addToTeam(room, t, p);
+}
+function addToTeam(room, t, p) {
+  const old = teamOf(room, p);
+  if (old) { old.members = old.members.filter((x) => x !== p.id); old.order = old.order.filter((x) => x !== p.id); }
+  p.teamId = t.id;
+  t.members.push(p.id);
+  // 本關還沒開始：直接排入編號；已開始：下一關才加入（避免中途重排）
+  if (!levelStarted(t, t.level)) t.order.push(p.id);
+}
+const teamOf = (room, p) => room.teams.find((t) => t.id === p.teamId) || null;
+const levelStarted = (t, L) => !!t.levels[L]?.alloc;
+const numberOf = (t, pid) => { const i = t.order.indexOf(pid); return i < 0 ? null : i + 1; };
 
-// ───────── 小工具 ─────────
-const groupOf = (room, p) => room.groups[p.gid];
-const variantOf = (g) => K.VARIANTS[g.variant];
-function gsOf(g, key) {
-  if (!g.acts[key]) g.acts[key] = { steps: {}, misc: {}, hint: 0, startedAt: null, doneAt: null, ...ACTS[key].init() };
-  return g.acts[key];
+// ───────── 關卡狀態 ─────────
+// 這一關對這隊是否在「實作」中
+function inPlay(room, t) {
+  const L = t.level;
+  if (L > 4 || t.escaped) return false;
+  if (room.settings.selfPace && L <= 4 && room.stage >= 1) return true;
+  return L < room.stage || (L === room.stage && room.phase === 'play');
 }
-function segIndex(key) { return SEG_KEYS.indexOf(key); }
-function isOpen(room, key) {
-  const i = segIndex(key);
-  return room.seg > i || (room.seg === i && room.segPhase === 'work');
+// 進入實作時鎖定編號與題目分配
+function ensureLevel(room, t) {
+  const L = t.level;
+  if (!inPlay(room, t)) return null;
+  let lv = t.levels[L];
+  if (lv?.alloc) return lv;
+  // 把等待中的隊員（上一關中途加入）排進來；排除停用的人
+  for (const pid of t.members) if (!t.order.includes(pid)) t.order.push(pid);
+  t.order = t.order.filter((pid) => room.players[pid]?.active !== false && t.members.includes(pid));
+  const n = Math.max(LV.MIN_N, Math.min(LV.MAX_N, t.order.length));
+  if (t.order.length < 1) return null;
+  lv = t.levels[L] = {
+    alloc: { pids: t.order.slice(0, LV.MAX_N), n, ds: room.mode === 'practice' ? 'practice' : 'live', at: now() },
+    mini: {}, board: {}, basis: {}, steps: {}, hints: {}, submits: {}, holders: {}, open: false, openedAt: null, assisted: false, publish: null
+  };
+  // 少於 2 人時，多出的片段由教師代領或轉交（避免卡關）；1 人就由他一人持有全部
+  if (t.order.length < n) for (let no = t.order.length + 1; no <= n; no++) lv.holders[no] = [t.order[0]];
+  for (const z of pieces(lv.alloc.ds, L, n).zones) lv.board[z.key] = { slots: Array(n).fill(null), solved: false, solvedAt: null };
+  return lv;
 }
-function actDone(g, key) { const gs = g.acts[key]; return !!(gs && (gs.doneAt || g.assisted[key])); }
-function depsOk(g, key) { return (DEPS[key] || []).every((d) => actDone(g, d)); }
-function roleOf(room, g, pid) {
-  const members = g.members.slice();
-  const n = members.length; const i = members.indexOf(pid);
-  if (i < 0 || !n) return null;
-  const roles = n >= 4 ? K.GROUP_ROLES : n === 3 ? [K.GROUP_ROLES[0], K.GROUP_ROLES[1], { key: 'ver', name: '查證員＋發言員', duty: K.GROUP_ROLES[2].duty + ' ' + K.GROUP_ROLES[3].duty }] :
-    n === 2 ? [{ key: 'op', name: '操作員＋發言員', duty: '動手操作，也負責說明結論。' }, { key: 'ev', name: '證據員＋查證員', duty: '記下事實，也負責找獨立來源。' }] :
-      [{ key: 'all', name: '全能隊員', duty: '一個人兼任所有角色：操作、記錄事實、查證、說明結論。' }];
-  return roles[(i + room.seg) % roles.length]; // 每換一段輪替
+const P = (lv, L) => pieces(lv.alloc.ds, L, lv.alloc.n);
+// 這位玩家在本關負責哪些卡片編號（自己的＋代管的）
+function cardNos(lv, pid) {
+  const out = []; const i = lv.alloc.pids.indexOf(pid);
+  if (i >= 0) out.push(i + 1);
+  for (const [no, hs] of Object.entries(lv.holders)) if (hs.includes(pid) && !out.includes(Number(no))) out.push(Number(no));
+  return out;
 }
-function log(room, ev) {
-  room.events.push({ t: now(), ...ev });
-  if (room.events.length > 8000) room.events.splice(0, 2000);
+const miniDone = (lv, no) => !!lv.mini[no]?.done;
+function zoneActive(lv, L, zkey) { return !(L === 3 && zkey === 'caesar' && !lv.board.morse.solved); }
+
+// 黑板狀態：每格 ok / order（答案屬於別格）/ wrong / empty
+function slotStatus(lv, L, zkey, i) {
+  const z = P(lv, L).zones.find((x) => x.key === zkey), s = lv.board[zkey].slots[i];
+  if (!s) return 'empty';
+  const ok = (sl, v) => norm(v) === norm(sl.answer) || (sl.alt && norm(v) === sl.alt);
+  if (ok(z.slots[i], s.v)) return 'ok';
+  if (z.slots.some((sl, j) => j !== i && ok(sl, s.v))) return 'order';
+  return 'wrong';
+}
+function band(lv, L, zkey) {
+  const st = lv.board[zkey].slots.map((_, i) => slotStatus(lv, L, zkey, i));
+  if (st.every((x) => x === 'ok')) return 'ok';
+  if (st.includes('empty')) return 'wait';
+  if (st.every((x) => x === 'ok' || x === 'order')) return 'order';
+  return 'check';
+}
+
+// 開門條件：有效玩家都領到卡（小遊戲）、每格正確、每人說出依據（或教師口頭確認）、第四關完成發布檢查
+function conditions(lv, L) {
+  const n = lv.alloc.n, nos = [...Array(n)].map((_, i) => i + 1);
+  const zones = Object.keys(lv.board);
+  const ownerPids = lv.alloc.pids;
+  return {
+    mini: { done: nos.filter((no) => miniDone(lv, no)).length, total: n },
+    slots: { done: zones.reduce((a, z) => a + lv.board[z].slots.filter((_, i) => slotStatus(lv, L, z, i) === 'ok').length, 0), total: n * zones.length },
+    basis: { done: ownerPids.filter((pid) => lv.basis[pid]?.ok).length, total: ownerPids.length },
+    publish: L === 4 ? !!lv.publish?.done : true
+  };
+}
+function tryOpen(room, t, lv, L) {
+  if (lv.open) return false;
+  const c = conditions(lv, L);
+  if (c.mini.done === c.mini.total && c.slots.done === c.slots.total && c.basis.done === c.basis.total && c.publish) {
+    lv.open = true; lv.openedAt = now(); t.doorNonce++;
+    t.log.push({ at: now(), L, what: '開門' });
+    if (L === 4) { t.escaped = true; t.level = 5; }
+    return true;
+  }
+  return false;
 }
 
 // ───────── 教師動作 ─────────
 function hostAction(room, action, b) {
-  const seg = K.SEGMENTS[room.seg];
+  const stageMax = 5;
   switch (action) {
-    case 'start': // 導覽 → 開始活動
-      if (room.segPhase !== 'guide') throw new GameError('這一段已經開始活動了。');
-      room.segPhase = 'work'; room.segStart = now(); room.classStart = room.classStart || now();
-      return { msg: `${seg.title}：開始活動` };
-    case 'next': // 開放下一段（不必等所有組完成，避免一台裝置拖住全班）
-      if (room.seg >= SEG_KEYS.length - 1) throw new GameError('已經是最後一段了。');
-      room.seg++; room.segPhase = 'guide'; room.demoStep = 0; room.segStart = now(); room.classStart = room.classStart || now();
-      return { msg: `前往：${K.SEGMENTS[room.seg].title}` };
+    case 'next': {
+      if (room.stage >= stageMax) throw new GameError('已經到出口了');
+      room.stage++; room.phase = room.stage === 5 ? 'play' : 'brief'; room.demoStep = -1; room.stageStart = now();
+      if (!room.classStart) room.classStart = now();
+      // 已經開門的隊伍跟著前進
+      for (const t of room.teams) if (t.level < room.stage && t.levels[t.level]?.open) t.level = Math.min(room.stage, 5);
+      return { msg: room.stage === 5 ? '已帶隊到出口。' : `已帶隊前往第 ${room.stage} 關（導覽中）。` };
+    }
     case 'goto': {
-      const i = Number(b.seg); if (!(i >= 0 && i < SEG_KEYS.length)) throw new GameError('沒有這一段。');
-      room.seg = i; room.segPhase = b.phase === 'work' ? 'work' : 'guide'; room.demoStep = 0; room.segStart = now();
-      return { msg: `跳到：${K.SEGMENTS[i].title}` };
+      const s = Math.max(0, Math.min(5, Number(b.stage)));
+      room.stage = s; room.phase = b.phase === 'play' ? 'play' : 'brief'; room.demoStep = -1; room.stageStart = now();
+      return { msg: '已切換關卡。' };
     }
-    case 'pause': room.paused = !!b.on; return { msg: room.paused ? '已暫停：學生畫面停止操作' : '繼續' };
-    case 'extend': { const m = Math.max(1, Math.min(15, Number(b.minutes) || 1)); room.extra[seg.key] = (room.extra[seg.key] || 0) + m; return { msg: `本段延長 ${m} 分鐘` }; }
-    case 'classHint': { const lv = Math.min(3, (room.hint[seg.key] || 0) + 1); room.hint[seg.key] = lv; return { msg: `已發出全班提示 ${lv}` }; }
-    case 'replay': room.replayNonce++; return { msg: '已請所有學生重看本段指示' };
-    case 'mute': room.muteAll = !!b.on; return { msg: room.muteAll ? '全班靜音' : '取消靜音' };
-    case 'demo': { const n = Number(b.step); if (!(n >= 0 && n < 10)) throw new GameError('步驟不正確'); room.demoStep = n; return { msg: '示範步驟 ' + (n + 1) }; }
-    case 'anonymous': room.anonymous = !!b.on; return { msg: room.anonymous ? '報告改用匿名代號' : '報告顯示暱稱' };
-    case 'moveMember': {
-      const p = room.players[b.pid]; if (!p) throw new GameError('找不到這位玩家', 404);
-      const from = room.groups[p.gid];
-      const to = b.gid === 'new' ? newGroup(room) : room.groups[b.gid];
-      if (!to) throw new GameError('找不到這一組', 404);
-      if (from) from.members = from.members.filter((x) => x !== p.id);
-      if (!to.members.includes(p.id)) to.members.push(p.id);
-      p.gid = to.id;
-      for (const g of Object.values(room.groups)) if (!g.members.length && !Object.keys(g.acts).length) delete room.groups[g.id];
-      return { msg: `${p.nickname} → ${to.name}` };
+    case 'start': if (room.stage < 1 || room.stage > 4) throw new GameError('目前沒有可開始的關卡'); room.phase = 'play'; room.stageStart = now(); for (const t of room.teams) ensureLevel(room, t); return { msg: '已開始實作：小遊戲開放了。' };
+    case 'demo': room.demoStep = Math.max(-1, Math.min(5, Number(b.step))); return { msg: '已同步示範步驟。' };
+    case 'pause': room.paused = !!b.on; return { msg: room.paused ? '全班暫停中。' : '已繼續。' };
+    case 'extend': room.extra[room.stage] = (room.extra[room.stage] || 0) + Math.max(1, Math.min(10, Number(b.minutes) || 1)); return { msg: '已延長建議時間。' };
+    case 'replay': room.replayNonce++; return { msg: '已請學生重看情境。' };
+    case 'mute': room.muteAll = !!b.on; return { msg: room.muteAll ? '全班靜音。' : '已取消靜音。' };
+    case 'classHint': { const L = room.stage; if (L < 1 || L > 4) throw new GameError('目前沒有關卡'); room.classHint[L] = Math.min(2, (room.classHint[L] || 0) + 1); return { msg: `已顯示全班提示第 ${room.classHint[L]} 級。` }; }
+    case 'settings': {
+      const s = room.settings;
+      if (b.teamSize != null) s.teamSize = Math.max(2, Math.min(8, Number(b.teamSize) || 4));
+      if (b.allowHelp != null) s.allowHelp = !!b.allowHelp;
+      if (b.selfPace != null) s.selfPace = !!b.selfPace;
+      if (b.anonymous != null) s.anonymous = !!b.anonymous;
+      return { msg: '設定已更新。' };
     }
-    case 'rename': { const g = room.groups[b.gid]; if (!g) throw new GameError('找不到這一組', 404); g.name = sanitizeNick(b.name) || g.name; return { msg: '已改名' }; }
     case 'regroup': {
-      // 重新依加入順序平均分組（每組 3–4 人），只建議在活動開始前使用
-      const size = Math.max(2, Math.min(4, Number(b.size) || 4));
-      const ps = Object.values(room.players).sort((a, b2) => a.seat - b2.seat);
-      const started = Object.values(room.groups).some((g) => Object.keys(g.acts).length);
-      if (started && !b.force) throw new GameError('已有小組開始作答，重新分組會讓他們換題。確定要做請再按一次「強制重新分組」。');
-      room.groups = {}; room.groupSeq = 0;
-      const nGroups = Math.max(1, Math.ceil(ps.length / size));
-      const groups = Array.from({ length: nGroups }, () => newGroup(room));
-      ps.forEach((p, i) => { const g = groups[i % nGroups]; g.members.push(p.id); p.gid = g.id; });
-      return { msg: `已重新分成 ${nGroups} 組` };
+      if (room.teams.some((t) => Object.keys(t.levels).length) && !b.force) throw new GameError('已有隊伍開始闖關。重新分組會重置所有隊伍的進度，確定要強制重新分組嗎？', 409);
+      const size = Math.max(2, Math.min(8, Number(b.size) || room.settings.teamSize));
+      room.settings.teamSize = size;
+      const ps = Object.values(room.players).filter((p) => p.active !== false).sort((a, c) => a.joinedAt - c.joinedAt);
+      room.teams = [];
+      const k = Math.max(1, Math.round(ps.length / size));
+      for (let i = 0; i < k; i++) newTeam(room);
+      ps.forEach((p, i) => { p.teamId = null; addToTeam(room, room.teams[i % k], p); });
+      return { msg: `已重新分成 ${k} 隊。` };
     }
-    case 'assist': {
-      // 教師補線索：裝置故障或卡太久時直接給這一組該活動的產出，報告會標記為「教師協助」
-      const g = room.groups[b.gid]; if (!g || !ACTS[b.key]) throw new GameError('找不到');
-      g.assisted[b.key] = now(); grant(g, ...OUTPUTS[b.key]);
-      log(room, { gid: g.id, key: b.key, op: 'teacherAssist', ok: null });
-      return { msg: `已協助 ${g.name} 完成 ${b.key}` };
+    case 'moveMember': {
+      const p = room.players[b.pid]; if (!p) throw new GameError('找不到這位學生');
+      const t = b.gid === 'new' ? newTeam(room) : room.teams.find((x) => x.id === b.gid);
+      if (!t) throw new GameError('找不到這一隊');
+      addToTeam(room, t, p);
+      return { msg: levelStarted(t, t.level) ? `${p.nickname} 已移到 ${t.name}，下一關開始時排入編號。` : `${p.nickname} 已移到 ${t.name}。` };
     }
-    case 'oral': {
-      const g = room.groups[b.gid]; if (!g) throw new GameError('找不到這一組');
-      const gs = gsOf(g, b.key || 'C'); gs.oral = true;
-      if (ACTS[b.key || 'C'].isDone(gs) && !gs.doneAt) gs.doneAt = now();
-      return { msg: `${g.name}：已記錄口頭完成` };
+    case 'setActive': {
+      const p = room.players[b.pid]; if (!p) throw new GameError('找不到這位學生');
+      p.active = !!b.on; const t = teamOf(room, p);
+      if (t && !levelStarted(t, t.level)) { if (!p.active) t.order = t.order.filter((x) => x !== p.id); else if (!t.order.includes(p.id)) t.order.push(p.id); }
+      return { msg: p.active ? `${p.nickname} 已列入有效名單。` : `${p.nickname} 已暫停（本關已開始的話，請代領他的卡或重新分配）。` };
     }
-    case 'end': room.ended = true; return { msg: '課程結束' };
-    default: throw new GameError('未知的主持動作', 404);
+    case 'realloc': {
+      const t = room.teams.find((x) => x.id === b.gid); if (!t) throw new GameError('找不到這一隊');
+      if (!b.confirm) {
+        const order = [...t.order, ...t.members.filter((x) => !t.order.includes(x))].filter((pid) => room.players[pid]?.active !== false);
+        return { preview: order.map((pid, i) => ({ no: i + 1, n: room.players[pid].nickname })), msg: '請確認新的編號表。' };
+      }
+      delete t.levels[t.level];
+      t.order = [...t.order, ...t.members.filter((x) => !t.order.includes(x))].filter((pid) => room.players[pid]?.active !== false);
+      return { msg: `${t.name} 本關已依新名單重新分配（黑板清空）。` };
+    }
+    case 'pass': { // 發放備援卡：替學生完成小遊戲（例如裝置故障）
+      const { t, lv, no } = locate(room, b);
+      lv.mini[no] = { done: true, mode: 'teacher', tries: lv.mini[no]?.tries || 0, at: now() };
+      t.log.push({ at: now(), L: t.level, what: `教師發放備援卡 編號 ${no}` });
+      return { msg: `已發放編號 ${no} 的通行卡。` };
+    }
+    case 'transfer': { // 代領後轉交：讓另一位隊員代管這張卡
+      const { t, lv, no } = locate(room, b);
+      const to = room.players[b.to]; if (!to || to.teamId !== t.id) throw new GameError('請選同隊的隊員');
+      lv.holders[no] = [...new Set([...(lv.holders[no] || []), to.id])];
+      if (!miniDone(lv, no)) lv.mini[no] = { done: true, mode: 'teacher', tries: 0, at: now() };
+      t.log.push({ at: now(), L: t.level, what: `編號 ${no} 的卡轉交 ${to.nickname} 代管` });
+      return { msg: `編號 ${no} 的卡已交給 ${to.nickname} 代管。` };
+    }
+    case 'oral': { // 教師口頭確認依據
+      const p = room.players[b.pid]; const t = p && teamOf(room, p); const lv = t && ensureLevel(room, t);
+      if (!lv) throw new GameError('這位學生目前不在關卡中');
+      lv.basis[p.id] = { ...(lv.basis[p.id] || { tries: 0 }), ok: true, teacher: true };
+      tryOpen(room, t, lv, t.level);
+      return { msg: `已記錄 ${p.nickname} 口頭說明依據。` };
+    }
+    case 'assistOpen': {
+      const t = room.teams.find((x) => x.id === b.gid); const lv = t && ensureLevel(room, t);
+      if (!lv) throw new GameError('這一隊目前不在關卡中');
+      if (t.level === 4 && !lv.publish?.done) lv.publish = { done: true, assisted: true };
+      for (const pid of lv.alloc.pids) if (!lv.basis[pid]?.ok) lv.basis[pid] = { ...(lv.basis[pid] || { tries: 0 }), ok: true, teacher: true };
+      const n = lv.alloc.n;
+      for (let no = 1; no <= n; no++) if (!miniDone(lv, no)) lv.mini[no] = { done: true, mode: 'teacher', tries: 0, at: now() };
+      for (const z of P(lv, t.level).zones) { z.slots.forEach((s, i) => { if (slotStatus(lv, t.level, z.key, i) !== 'ok') lv.board[z.key].slots[i] = { v: s.answer, by: 'teacher', at: now() }; }); lv.board[z.key].solved = true; }
+      lv.assisted = true;
+      tryOpen(room, t, lv, t.level);
+      return { msg: `已協助 ${t.name} 開門（報告會標記「教師協助」）。` };
+    }
+    case 'end': room.ended = true; return { msg: '課程已結束：學生不能再加入，紀錄保留。' };
+    default: throw new GameError('未知的教師動作', 404);
   }
+}
+function locate(room, b) {
+  const t = room.teams.find((x) => x.id === b.gid); const lv = t && ensureLevel(room, t);
+  if (!lv) throw new GameError('這一隊目前不在關卡中');
+  const no = Number(b.no); if (!(no >= 1 && no <= lv.alloc.n)) throw new GameError('編號不正確');
+  return { t, lv, no };
 }
 
 // ───────── 學生動作 ─────────
-function playerAction(room, p, action, b) {
-  if (room.paused && !['tutorial', 'survey', 'reflect'].includes(action)) throw new GameError('導覽員暫停中，請看前面。', 423);
-  const g = groupOf(room, p);
-  switch (action) {
-    case 'act': {
-      const key = b.key, A = ACTS[key];
-      if (!A) throw new GameError('沒有這個活動');
-      if (!isOpen(room, key)) throw new GameError('這個活動還沒開放，請先聽導覽員說明。');
-      if (!g) throw new GameError('你還沒有小組，請等導覽員分組。');
-      if (!depsOk(g, key)) throw new GameError('要先完成前一個活動，拿到它的線索。');
-      const op = A.ops[b.op]; if (!op) throw new GameError('沒有這個操作');
-      const gs = gsOf(g, key);
-      if (!gs.startedAt) gs.startedAt = now();
-      const ctx = { v: variantOf(g), group: g, player: p, memberIndex: g.members.indexOf(p.id), groupSize: g.members.length, room };
-      let r;
-      try { r = op(gs, b.data || {}, ctx); } catch (e) { if (e instanceof ActError) throw new GameError(e.message, e.status); throw e; }
-      log(room, { pid: p.id, gid: g.id, key, op: b.op, ok: r && typeof r.ok === 'boolean' ? r.ok : null });
-      if (!gs.doneAt && A.isDone(gs)) { gs.doneAt = now(); r.actDone = true; }
-      return r;
+function playerAction(room, p, op, b) {
+  if (room.paused && !['exit', 'hint'].includes(op)) throw new GameError('導覽員暫停中，請看前面。', 423);
+  const t = teamOf(room, p); if (!t) throw new GameError('還沒有隊伍');
+  if (op === 'exit') return exitFeedback(room, p, b);
+  if (op === 'advance') {
+    const lv0 = t.levels[t.level];
+    if (!lv0?.open) throw new GameError('門還沒打開。');
+    if (t.level < room.stage || room.settings.selfPace) { t.level++; return { ok: true, msg: '前往下一關！' }; }
+    throw new GameError('等導覽員帶隊前往下一關。', 409);
+  }
+  const lv = ensureLevel(room, t);
+  if (!lv) throw new GameError('這一關還沒開始，請等導覽員。', 409);
+  const L = t.level, pz = P(lv, L);
+  const mine = cardNos(lv, p.id);
+  const st = (lv.steps[p.id] = lv.steps[p.id] || {});
+  const ownNo = lv.alloc.pids.indexOf(p.id) + 1;
+  const needCard = (no) => { if (!mine.includes(no)) throw new GameError('這張卡不是你負責的。', 403); if (!miniDone(lv, no)) throw new GameError('先完成小遊戲，領取你的卡片。', 409); };
+  switch (op) {
+    case 'mini': { // 小遊戲完成：伺服器記錄模式與嘗試次數，然後發卡
+      const no = Number(b.no) || ownNo; if (!mine.includes(no)) throw new GameError('這張卡不是你負責的。', 403);
+      const mode = ['normal', 'slow', 'assist'].includes(b.mode) ? b.mode : 'normal';
+      // 一位玩家代管多張卡時（例如只有一人），一次小遊戲領取全部
+      for (const k of mine) if (!lv.mini[k]?.done) lv.mini[k] = { done: true, mode, tries: Math.max(1, Math.min(99, Number(b.tries) || 1)), at: now(), by: p.id };
+      return { ok: true, msg: `通行卡已發出：編號 ${mine.join('、')}。` };
+    }
+    case 'tool': { // 解碼工具操作紀錄（伺服器自己判斷是否是這張卡）
+      const no = Number(b.no) || ownNo; needCard(no);
+      const sl = pz.zones.find((z) => z.key === (b.zone || pz.zones[0].key)).slots[no - 1];
+      const w = String(b.what || '');
+      if (L === 1 && w === 'b64') { if (clip(b.input, 80) === sl.card.cipher) st.decoded = true; }
+      if (L === 2) {
+        if (w === 'lamps') st.lamps = String(b.bits) === sl.card.bits;
+        if (w === 'sum') { st.sumTries = (st.sumTries || 0) + 1; st.sum = Number(b.value) === sl.answer.charCodeAt(0); return { ok: st.sum, msg: st.sum ? '位值加總正確。' : '和還不對：檢查每一盞亮燈的位值，最左邊是 128。' }; }
+        if (w === 'ascii') st.ascii = norm(b.ch) === sl.answer;
+      }
+      if (L === 3) {
+        if (w === 'morse') st.morseDecoded = norm(b.text) === norm(pz.zones[0].slots[no - 1].answer);
+        if (w === 'wheel') { st.wheelTries = (st.wheelTries || 0) + 1; st.wheel = Number(b.shift) === pz.shift && b.dir === 'back'; }
+        if (w === 'caesar') st.caesarDecoded = lv.board.morse.solved && norm(b.text) === norm(pz.zones[1].slots[no - 1].answer);
+      }
+      if (L === 4 && w === 'view') {
+        st.views = (st.views || 0) + 1;
+        st.channels = [...new Set([...(st.channels || []), String(b.channel || '')])].filter(Boolean).slice(0, 4);
+        const r = readRegion(lv.alloc.ds, lv.alloc.n, String(b.region || ''), String(b.channel || ''), Number(b.contrast) || 1);
+        if (r.found && sl.card.region === b.region) st.found = true;
+        if (b.text) return { ok: true, read: r.text }; // 文字探索模式
+      }
+      return { ok: true };
+    }
+    case 'place': { // 放上黑板
+      const zkey = String(b.zone || 'main'); const z = lv.board[zkey];
+      if (!z) throw new GameError('黑板沒有這一區');
+      if (!zoneActive(lv, L, zkey)) throw new GameError('先完成「摩斯口令」區，才會拿到凱薩片段。', 409);
+      if (z.solved) throw new GameError('這一區已經完成了。');
+      const slot = Number(b.slot) - 1; if (!(slot >= 0 && slot < lv.alloc.n)) throw new GameError('格子不正確');
+      const no = Number(b.no) || ownNo; needCard(no);
+      const v = clip(b.value, 24); if (!v) throw new GameError('請先寫下或拖入你的解碼結果。');
+      const cur = z.slots[slot];
+      if (cur && cur.no !== no) {
+        // 放回「自己編號的格子」一定可以：佔錯位置的晶片會退回給它的主人
+        if (slot + 1 === no) t.log.push({ at: now(), L, what: `第 ${slot + 1} 格的錯位晶片（編號 ${cur.no}）退回` });
+        else {
+          const curOk = slotStatus(lv, L, zkey, slot) === 'ok';
+          if (!room.settings.allowHelp || curOk) throw new GameError(`第 ${slot + 1} 格已經有人放了。請放到和你卡片編號一樣的格子。`, 409);
+          t.log.push({ at: now(), L, what: `${p.nickname} 協助修改第 ${slot + 1} 格` });
+        }
+      }
+      // 同一張卡只能佔一格：先移走原本的位置
+      const changed = !cur || cur.v !== v || cur.no !== no;
+      z.slots.forEach((s, i) => { if (s && s.no === no && i !== slot) z.slots[i] = null; });
+      z.slots[slot] = { v, no, by: p.id, at: now() };
+      if (changed) lv.submits[no] = (lv.submits[no] || 0) + 1;
+      const status = slotStatus(lv, L, zkey, slot);
+      const bd = band(lv, L, zkey);
+      if (bd === 'ok' && !z.solved) { z.solved = true; z.solvedAt = now(); t.log.push({ at: now(), L, what: `黑板 ${zkey} 完成` }); }
+      tryOpen(room, t, lv, L);
+      const msgs = { ok: `已放上第 ${slot + 1} 格。`, order: '這一格的答案好像屬於別的編號。看看卡片上的編號。', wrong: L === 2 ? '這一格還不符合：檢查亮燈的位值有沒有漏加，或位值方向。' : L === 1 ? '這一格還不符合：檢查解碼器輸出有沒有完整，和卡片編號對不對。' : '這一格還不符合：再檢查一次你的解碼步驟。' };
+      return { ok: status === 'ok', msg: msgs[status] || '', slotStatus: status, zoneSolved: z.solved };
+    }
+    case 'remove': {
+      const zkey = String(b.zone || 'main'); const z = lv.board[zkey]; if (!z || z.solved) throw new GameError('這一區不能修改');
+      const no = Number(b.no) || ownNo; z.slots.forEach((s, i) => { if (s && s.no === no) z.slots[i] = null; });
+      return { ok: true };
+    }
+    case 'basis': {
+      if (!ownNo) throw new GameError('你這一關沒有卡片。');
+      const ownOk = Object.keys(lv.board).every((zk) => lv.board[zk].slots.some((s, i) => s && s.no === ownNo && slotStatus(lv, L, zk, i) === 'ok'));
+      if (!ownOk) throw new GameError('先把你的答案正確放上黑板。', 409);
+      const B = lv.basis[p.id] = lv.basis[p.id] || { tries: 0 };
+      if (B.ok) return { ok: true, msg: '已記錄。' };
+      B.tries++; B.choice = String(b.choice || ''); B.text = clip(b.text, 80);
+      if (B.choice === 'right') { B.ok = true; B.firstTry = B.tries === 1; tryOpen(room, t, lv, L); return { ok: true, msg: '依據記下了。' }; }
+      return { ok: false, msg: B.choice === 'guess' ? '猜對也很好，但想一想：你剛才用了哪個工具或規則？' : '這不是你剛才用的方法。回想一下你在工具上做了什麼。' };
+    }
+    case 'publish': {
+      if (L !== 4) throw new GameError('還沒到這一步。');
+      if (!lv.board.main.solved) throw new GameError('先在黑板拼出核准指令。', 409);
+      const q = Array.isArray(b.queue) ? b.queue.map(String) : [];
+      const choice = String(b.choice || '');
+      lv.publish = lv.publish || { tries: 0 };
+      lv.publish.tries++;
+      if (choice === 'blame') { lv.publish.blamed = (lv.publish.blamed || 0) + 1; return { ok: false, msg: EXIT.blameMsg }; }
+      if (q.includes('V1')) return { ok: false, msg: 'V1 是錯誤排程，請先移出發布框。' };
+      if (!q.includes('V2')) return { ok: false, msg: '發布框裡還沒有核准的版本。' };
+      if (choice !== 'ask') return { ok: false, msg: '指令說「CHECK SOURCE FIRST」：發布前要先跟作者確認。' };
+      lv.publish.done = true; lv.publish.by = p.id;
+      tryOpen(room, t, lv, L);
+      return { ok: true, msg: '發布排程已修正：先向作者確認，再發布 V2。' };
     }
     case 'hint': {
-      const key = b.key; if (!ACTS[key] || !g) throw new GameError('沒有這個活動');
-      const gs = gsOf(g, key); gs.hint = Math.min(3, gs.hint + 1);
-      log(room, { pid: p.id, gid: g.id, key, op: 'hint', ok: null, level: gs.hint });
-      return { ok: true, level: gs.hint };
-    }
-    case 'tutorial': {
-      if (['moved', 'bag', 'task', 'center'].includes(b.step)) p.tutorial[b.step] = true;
+      lv.hints[p.id] = Math.min(2, (lv.hints[p.id] || 0) + 1);
       return { ok: true };
     }
-    case 'survey': {
-      const kind = b.kind;
-      const set = kind === 'pre' ? K.PRETEST : kind === 'post' ? K.POSTTEST : null;
-      if (set) {
-        const ans = {};
-        for (const q of set) { const a = b.answers?.[q.id]; if (!q.options.some(([o]) => o === a)) throw new GameError('每一題都要選（可以選「不確定」）。'); ans[q.id] = a; }
-        const rec = { answers: ans, at: now() };
-        if (kind === 'post') {
-          p.consent = !!b.consent;
-          rec.transferDone = cleanText(b.transfer, 400).length >= 4;
-          if (p.consent) rec.transfer = cleanText(b.transfer, 400);
-          p.post = rec;
-        } else p.pre = rec;
-        return { ok: true };
-      }
-      if (kind === 'learn' || kind === 'feedback') {
-        const qs = kind === 'learn' ? K.LEARN_QS : K.FEEDBACK_QS;
-        const ans = {}; for (const q of qs) ans[q.id] = cleanText(b.answers?.[q.id], 300);
-        // 自由文字：只有在學生勾選同意後才保存內容；否則只記錄「已填寫」
-        const consent = !!b.consent;
-        p[kind] = consent ? { answers: ans, at: now(), consent } : { answered: Object.values(ans).filter(Boolean).length, at: now(), consent };
-        return { ok: true };
-      }
-      throw new GameError('問卷種類不正確');
-    }
-    case 'reflect': {
-      const act = b.act === 2 ? 2 : 1;
-      const r = { at: now(), basis: cleanText(b.basis, 40), filled: ['observed', 'inferred', 'todo'].filter((k) => cleanText(b[k]).length >= 2).length };
-      if (b.consent) Object.assign(r, { observed: cleanText(b.observed), inferred: cleanText(b.inferred), todo: cleanText(b.todo), consent: true });
-      p.reflect[act] = r;
-      return { ok: true };
-    }
-    case 'pressure': { p.pressure = { msg: cleanText(b.msg, 40), pause: cleanText(b.pause, 80), at: now() }; return { ok: true }; }
     default: throw new GameError('未知的動作', 404);
   }
 }
+function exitFeedback(room, p, b) {
+  const t = teamOf(room, p);
+  if (!t?.escaped) throw new GameError('還沒逃出控制室。', 409);
+  const ans = {}; for (const q of EXIT.questions) ans[q.id] = clip(b[q.id], 200);
+  const via = ['text', 'voice', 'skip'].includes(b.via) ? b.via : 'text';
+  if (b.anonymous) { room.anonFeedback.push({ ...ans, via, at: now() }); p.exit = { done: true, anonymous: true, at: now() }; }
+  else p.exit = { done: true, anonymous: false, ...ans, via, at: now() };
+  return { ok: true, msg: '謝謝你！回饋已送出。' };
+}
 
 // ───────── 視圖 ─────────
-function segMeta(i, room) {
-  const s = K.SEGMENTS[i];
-  // 學生與投影看得到的段落資訊：不含教師台詞、錯誤原因與正式素材說明（那些只在 hostView.script）
-  return { index: i, key: s.key, act: s.act, lesson: s.lesson, title: s.title, actTitle: s.actTitle || null, place: s.place, tag: s.tag, card: s.card, objective: s.objective, scene: s.scene, demo: s.demo, minutes: s.minutes + (room.extra[s.key] || 0) };
-}
-const segTitle = (room) => K.SEGMENTS[room.seg]?.title || '';
-function groupProgress(room, key) {
-  const gs = Object.values(room.groups).filter((g) => g.members.length);
-  if (key === 'create') {
-    const ps = Object.values(room.players);
-    return { done: ps.filter((p) => p.avatarDone && p.pre).length, total: ps.length, unit: '人' };
-  }
-  if (key === 'post') {
-    const ps = Object.values(room.players);
-    return { done: ps.filter((p) => p.post).length, total: ps.length, unit: '人' };
-  }
-  return { done: gs.filter((g) => actDone(g, key)).length, total: gs.length, unit: '組' };
-}
-function crowd(room, online) {
-  return Object.values(room.players).filter((p) => online.get(p.id)).map((p) => ({ id: p.id, n: p.nickname, a: p.avatar, g: p.gid }));
-}
-function publicView(room, online) {
-  const seg = segMeta(room.seg, room);
-  return {
-    code: room.code, mode: room.mode, seg, segPhase: room.segPhase, paused: room.paused, replayNonce: room.replayNonce, muteAll: room.muteAll, ended: room.ended,
-    demoStep: room.demoStep, segments: K.SEGMENTS.map((s, i) => ({ key: s.key, title: s.title, act: s.act, lesson: s.lesson, place: s.place })),
-    progress: groupProgress(room, seg.key), crowd: crowd(room, online), onlineCount: online.size, playerCount: Object.keys(room.players).length,
-    classHint: room.hint[seg.key] || 0, quote: K.QUOTE, t: now()
-  };
-}
-
-function actView(room, g, p, key) {
-  const A = ACTS[key], i = segIndex(key), segDef = K.SEGMENTS[i];
-  const open = isOpen(room, key);
-  if (!open) return { key, open: false };
-  const ok = depsOk(g, key);
-  const gs = gsOf(g, key);
-  const level = Math.max(gs.hint, room.hint[key] || 0);
-  const out = {
-    key, open: true, locked: !ok, lockedBy: ok ? null : (DEPS[key] || []).filter((d) => !actDone(g, d)),
-    done: actDone(g, key), assisted: !!g.assisted[key], hints: segDef.hints.slice(0, level), hintLevel: level,
-    summary: actDone(g, key) ? segDef.summary : null
-  };
-  out.steps = Object.fromEntries(Object.entries(gs.steps).map(([k, st]) => [k, st.ok]));
-  if (ok) out.view = A.view(gs, { v: variantOf(g), group: g, player: p, memberIndex: g.members.indexOf(p.id), groupSize: g.members.length, room });
-  return out;
-}
-
-function playerView(room, p, online) {
-  const v = publicView(room, online);
-  const g = groupOf(room, p);
-  v.me = { id: p.id, nickname: p.nickname, avatar: p.avatar, seat: p.seat, tutorial: p.tutorial, preDone: !!p.pre, postDone: !!p.post, avatarDone: p.avatarDone,
-    learnDone: !!p.learn, feedbackDone: !!p.feedback, reflect: { 1: !!p.reflect[1], 2: !!p.reflect[2] }, pressureDone: !!p.pressure };
-  if (g) {
-    const role = roleOf(room, g, p.id);
-    v.group = {
-      id: g.id, name: g.name, myRole: role,
-      members: g.members.map((id) => { const m = room.players[id]; return m && { id, n: m.nickname, a: m.avatar, online: !!online.get(id), role: roleOf(room, g, id) }; }).filter(Boolean),
-      evidence: evidenceView(g.evidence, variantOf(g))
-    };
-    v.acts = {};
-    for (const key of ACT_KEYS) v.acts[key] = actView(room, g, p, key);
-  }
-  if (room.seg === 0) v.pretest = K.PRETEST.map((q) => ({ id: q.id, text: q.text, options: q.options }));
-  if (K.SEGMENTS[room.seg].key === 'post' || room.ended) {
-    v.posttest = K.POSTTEST.map((q) => ({ id: q.id, text: q.text, options: q.options }));
-    v.transferPrompt = K.TRANSFER_PROMPT; v.learnQs = K.LEARN_QS; v.feedbackQs = K.FEEDBACK_QS;
-  }
-  if (room.mode === 'practice') v.practice = true;
-  return v;
-}
-
-function projectorView(room, online) {
-  const v = publicView(room, online);
-  const segKey = K.SEGMENTS[room.seg].key;
-  v.groupsBoard = Object.values(room.groups).filter((g) => g.members.length).map((g) => ({ name: g.name, done: actDone(g, segKey), n: g.members.length }));
-  if (segKey === 'post' || room.ended) {
-    v.finale = Object.values(room.groups).filter((g) => actDone(g, 'I')).map((g) => ({ name: g.name, art: variantOf(g).art, scope: variantOf(g).scope, members: g.members.map((id) => room.players[id] && { n: room.players[id].nickname, a: room.players[id].avatar }).filter(Boolean) }));
-    v.prePost = prePostSummary(room);
-  }
-  return v;
-}
-
-function hostView(room, online) {
-  const v = publicView(room, online);
-  const s = K.SEGMENTS[room.seg];
-  v.script = { guide: s.guide, demo: s.demo, material: s.material, errors: s.errors, hints: s.hints, summary: s.summary, objective: s.objective, minutes: s.minutes, extra: room.extra[s.key] || 0 };
-  v.timer = { segStart: room.segStart, classStart: room.classStart };
-  v.miscInfo = MISCONCEPTIONS;
-  v.prePost = prePostSummary(room);
-  v.anonymous = room.anonymous;
-  v.groups = Object.values(room.groups).sort((a, b) => a.createdAt - b.createdAt).map((g) => ({
-    id: g.id, name: g.name, variant: variantOf(g).id,
-    members: g.members.map((id) => { const m = room.players[id]; return m && { id, n: m.nickname, online: !!online.get(id), role: roleOf(room, g, id)?.name, pre: !!m.pre, post: !!m.post, avatar: m.avatarDone }; }).filter(Boolean),
-    acts: Object.fromEntries(ACT_KEYS.map((k) => {
-      const gs = g.acts[k];
-      return [k, gs ? { started: !!gs.startedAt, done: actDone(g, k), assisted: !!g.assisted[k], hint: gs.hint, oral: !!gs.oral,
-        steps: ACTS[k].stepKeys.map((sk) => ({ key: sk, name: STEP_NAMES[sk], ok: !!gs.steps[sk]?.ok, tries: gs.steps[sk]?.tries || 0 })),
-        misc: Object.keys(gs.misc) } : { started: false, done: !!g.assisted[k], assisted: !!g.assisted[k] }];
-    }))
-  }));
-  return v;
-}
-
-// ───────── 報告 ─────────
-const bucket = (ms) => (ms == null ? '—' : ms < 5 * 60e3 ? '5 分鐘內' : ms < 10 * 60e3 ? '5–10 分鐘' : ms < 15 * 60e3 ? '10–15 分鐘' : '15 分鐘以上');
-function prePostSummary(room) {
-  const ps = Object.values(room.players);
-  return ['verify', 'code', 'consent'].map((c) => {
-    const pq = K.PRETEST.find((q) => q.construct === c), qq = K.POSTTEST.find((q) => q.construct === c);
-    const pre = ps.filter((p) => p.pre), post = ps.filter((p) => p.post), both = ps.filter((p) => p.pre && p.post);
-    const rate = (arr, q, key) => (arr.length ? arr.filter((p) => p[key].answers[q.id] === q.good).length / arr.length : null);
-    return {
-      construct: c, label: { verify: '先暫停、用獨立管道查證', code: '不轉交驗證碼', consent: '分享前確認同意與個資' }[c],
-      preN: pre.length, postN: post.length, pairedN: both.length,
-      pre: rate(pre, pq, 'pre'), post: rate(post, qq, 'post'),
-      unsurePre: pre.filter((p) => p.pre.answers[pq.id] === 'u').length, unsurePost: post.filter((p) => p.post.answers[qq.id] === 'u').length,
-      improved: both.filter((p) => p.pre.answers[pq.id] !== pq.good && p.post.answers[qq.id] === qq.good).length
-    };
-  });
-}
-function report(room) {
-  const groups = Object.values(room.groups).filter((g) => g.members.length || Object.keys(g.acts).length);
-  const anon = room.anonymous;
-  const ps = Object.values(room.players).sort((a, b) => a.seat - b.seat);
-  const nameOf = (p, i) => (anon ? `學生 ${i + 1}` : p.nickname);
-  const acts = ACT_KEYS.map((k) => {
-    const seg = K.SEGMENTS[segIndex(k)];
-    const started = groups.filter((g) => g.acts[k]?.startedAt);
-    return {
-      key: k, title: seg.title, groupsStarted: started.length, groupsDone: groups.filter((g) => g.acts[k]?.doneAt).length,
-      assisted: groups.filter((g) => g.assisted[k]).length,
-      steps: ACTS[k].stepKeys.map((sk) => {
-        const ss = started.map((g) => g.acts[k].steps[sk]).filter(Boolean);
-        return { key: sk, name: STEP_NAMES[sk], attempted: ss.length, passed: ss.filter((s) => s.ok).length, firstTry: ss.filter((s) => s.firstOk).length, revised: ss.filter((s) => s.ok && !s.firstOk).length };
-      }),
-      hintsUsed: started.reduce((a, g) => a + g.acts[k].hint, 0),
-      durations: started.filter((g) => g.acts[k].doneAt).map((g) => bucket(g.acts[k].doneAt - g.acts[k].startedAt))
-    };
-  });
-  const miscCounts = {};
-  for (const g of groups) for (const [k, gs] of Object.entries(g.acts)) for (const [m, n] of Object.entries(gs.misc)) {
-    miscCounts[m] = miscCounts[m] || { key: m, name: MISCONCEPTIONS[m]?.name || m, ask: MISCONCEPTIONS[m]?.ask || '', count: 0, groups: new Set(), acts: new Set() };
-    miscCounts[m].count += n; miscCounts[m].groups.add(g.name); miscCounts[m].acts.add(k);
-  }
-  const misconceptions = Object.values(miscCounts).map((m) => ({ ...m, groups: [...m.groups], acts: [...m.acts] })).sort((a, b) => b.count - a.count);
-  // 完成但說明需要追問：活動完成，但「說明／解釋」步驟第一次就錯
-  const explainFollow = [];
-  for (const g of groups) for (const k of ACT_KEYS) {
-    const gs = g.acts[k]; if (!gs?.doneAt) continue;
-    const ek = ACTS[k].explainKey, s = gs.steps[ek];
-    if (s && s.firstOk === false) explainFollow.push({ group: g.name, act: k, step: STEP_NAMES[ek], tries: s.tries });
-  }
-  const followUps = groups.map((g) => {
-    const items = [];
-    for (const [k, gs] of Object.entries(g.acts)) {
-      for (const m of Object.keys(gs.misc)) items.push({ act: k, issue: MISCONCEPTIONS[m]?.name || m, ask: MISCONCEPTIONS[m]?.ask || '' });
-      if (gs.hint >= 3 && !gs.doneAt) items.push({ act: k, issue: '提示用到第三層仍未完成', ask: '「你們卡在哪一步？哪一項證據還沒看？」' });
-    }
-    return { group: g.name, members: g.members.map((id) => { const i = ps.findIndex((p) => p.id === id); return i >= 0 ? nameOf(ps[i], i) : '?'; }), items };
-  }).filter((f) => f.items.length);
-  const students = ps.map((p, i) => {
-    const g = room.groups[p.gid];
-    return {
-      name: nameOf(p, i), group: g?.name || '—',
-      pre: p.pre ? K.PRETEST.map((q) => (p.pre.answers[q.id] === q.good ? '✓' : p.pre.answers[q.id] === 'u' ? '?' : '✗')).join('') : '—',
-      post: p.post ? K.POSTTEST.map((q) => (p.post.answers[q.id] === q.good ? '✓' : p.post.answers[q.id] === 'u' ? '?' : '✗')).join('') : '—',
-      transferWritten: p.post ? (p.post.transferDone ? '是' : '否') : '—',
-      reflect1: p.reflect[1] ? `${p.reflect[1].filled}/3` : '—', reflect2: p.reflect[2] ? `${p.reflect[2].filled}/3` : '—',
-      actsDone: g ? ACT_KEYS.filter((k) => actDone(g, k)).length : 0
-    };
-  });
-  const consentTexts = ps.map((p, i) => ({ name: nameOf(p, i), transfer: p.post?.transfer || null, learn: p.learn?.consent ? p.learn.answers : null })).filter((x) => x.transfer || x.learn);
-  const fb = ps.map((p) => p.feedback).filter((f) => f && f.consent).map((f) => f.answers);
-  const categorize = (t) => (/(好玩|投入|有趣|喜歡|緊張|刺激)/.test(t) ? '投入' : /(不懂|不知道|卡|看不懂|找不到|太難)/.test(t) ? '困惑' : /(改|希望|建議|如果|可以)/.test(t) ? '建議' : '其他');
-  const feedback = { count: ps.filter((p) => p.feedback).length, consented: fb.length, categories: {}, samples: [] };
-  for (const f of fb) for (const t of Object.values(f)) if (t) { const c = categorize(t); feedback.categories[c] = (feedback.categories[c] || 0) + 1; if (feedback.samples.length < 6) feedback.samples.push({ cat: c, text: t }); }
-  return {
-    room: room.code, mode: room.mode, generatedAt: now(), anonymous: anon, playerCount: ps.length, groupCount: groups.length,
-    prePost: prePostSummary(room), acts, misconceptions, explainFollow, followUps, students, consentTexts, feedback,
-    outcomes: K.OUTCOMES, note: '未完成不等於答錯；耗時以區間呈現，不做排名。'
-  };
-}
-
-module.exports = {
-  GameError, segTitle, newRoom, newPlayer, newGroup, hostAction, playerAction, playerView, projectorView, hostView, publicView, report,
-  sanitizeNick, sanitizeAvatar, rand, SEG_KEYS, ACT_KEYS, isOpen, depsOk, gsOf, variantOf, groupOf
+const stageMeta = (room) => {
+  const s = room.stage;
+  if (s === 0) return { stage: 0, title: '集合：地下控制室', short: '集合', goal: '做好你的色塊人，認識隊友和自己的編號。', scene: INTRO };
+  if (s === 5) return { stage: 5, title: '出口', short: '出口', goal: '逃出控制室。', scene: EXIT.scene };
+  const L = LEVELS[s - 1];
+  return { stage: s, title: `第 ${s} 關｜${L.title}`, short: L.name, goal: L.goal, place: L.place, scene: L.scene, demo: L.demo.steps, terms: L.terms, minigameName: L.minigameName };
 };
+function memberList(room, t, om, lv) {
+  return t.members.map((pid) => {
+    const q = room.players[pid]; const no = numberOf(t, pid); const card = lv ? lv.alloc.pids.indexOf(pid) + 1 : 0;
+    return { id: pid, n: q.nickname, avatar: q.avatar, no, online: !!om.get(pid), active: q.active !== false, waiting: !!lv && !card && q.active !== false, ready: !!lv && !!card && miniDone(lv, card) };
+  });
+}
+function levelView(room, t, p, lv) {
+  const L = t.level, meta = LEVELS[L - 1], pz = P(lv, L), mine = cardNos(lv, p.id), ownNo = lv.alloc.pids.indexOf(p.id) + 1;
+  const zones = pz.zones.map((z) => {
+    const B = lv.board[z.key], active = zoneActive(lv, L, z.key);
+    return { key: z.key, title: z.title, active, solved: B.solved, band: band(lv, L, z.key), reveal: B.solved ? z.show : null, len: z.slots.length,
+      slots: B.slots.map((s, i) => {
+        const status = slotStatus(lv, L, z.key, i), my = s && mine.includes(s.no);
+        // 隊友只看到「已提交／待確認／符合」；自己的格子看到內容與是否符合；完成後才顯示字
+        return { no: i + 1, status: status === 'empty' ? 'empty' : status === 'ok' ? 'ok' : 'check', mine: !!my, by: s ? room.players[s.by]?.nickname || '教師' : null, v: my || B.solved ? s?.v : null,
+          myStatus: my ? status : null };
+      }) };
+  });
+  const cards = mine.map((no) => {
+    if (!miniDone(lv, no)) return { no, locked: true, own: no === ownNo, mini: lv.mini[no] || null };
+    const cs = pz.zones.map((z) => ({ zone: z.key, ...z.slots[no - 1].card, active: zoneActive(lv, L, z.key) })).filter((c) => c.active);
+    return { no, own: no === ownNo, items: cs, lookFor: meta.lookFor };
+  });
+  const B = lv.basis[p.id];
+  const ownOk = ownNo && Object.keys(lv.board).every((zk) => lv.board[zk].slots.some((s, i) => s && s.no === ownNo && slotStatus(lv, L, zk, i) === 'ok'));
+  const hl = Math.max(lv.hints[p.id] || 0, room.classHint[L] || 0);
+  return {
+    L, key: meta.key, name: meta.name, title: meta.title, place: meta.place, tool: meta.tool, minigame: meta.minigame, minigameName: meta.minigameName,
+    n: lv.alloc.n, ownNo, cards, zones, cond: conditions(lv, L),
+    basis: { needed: !!ownNo, ready: !!ownOk, ok: !!B?.ok, teacher: !!B?.teacher, options: meta.basisOptions.map(({ id, text }) => ({ id, text })) },
+    hints: meta.hints.slice(0, hl), hintLevel: hl, canHint: (lv.hints[p.id] || 0) < 2,
+    publish: L === 4 ? { ready: lv.board.main.solved, done: !!lv.publish?.done, panel: EXIT.panel, choices: EXIT.choices } : null,
+    open: lv.open, doorNonce: t.doorNonce, principle: lv.open ? meta.principle : null, myths: lv.open ? meta.myths : null,
+    canAdvance: lv.open && L < 4 && (t.level < room.stage || room.settings.selfPace), allowHelp: room.settings.allowHelp
+  };
+}
+function publicBase(room) {
+  return { t: now(), code: room.code, mode: room.mode, stage: room.stage, phase: room.phase, meta: stageMeta(room), demoStep: room.demoStep, paused: room.paused, muteAll: room.muteAll, replayNonce: room.replayNonce, ended: room.ended,
+    stages: [0, 1, 2, 3, 4, 5].map((s) => ({ s, name: s === 0 ? '集合' : s === 5 ? '出口' : LEVELS[s - 1].name })) };
+}
+function playerView(room, p, om) {
+  const t = teamOf(room, p);
+  const v = publicBase(room);
+  v.practice = room.mode === 'practice';
+  v.me = { id: p.id, nickname: p.nickname, avatar: p.avatar, avatarDone: p.avatarDone, active: p.active !== false, exitDone: !!p.exit?.done };
+  if (!t) return v;
+  const lv = ensureLevel(room, t);
+  v.me.no = numberOf(t, p.id);
+  v.team = { id: t.id, name: t.name, level: t.level, escaped: t.escaped, members: memberList(room, t, om, lv),
+    doors: [1, 2, 3, 4].map((L) => ({ L, open: !!t.levels[L]?.open, current: t.level === L })) };
+  v.inPlay = inPlay(room, t);
+  if (lv) v.level = levelView(room, t, p, lv);
+  else if (t.level <= 4 && t.levels[t.level]?.open) v.level = null;
+  // 已開門、正在等導覽員：顯示原理
+  const prevOpen = t.levels[t.level]?.open ? t.levels[t.level] : null;
+  if (!lv && prevOpen) v.level = levelView(room, t, p, prevOpen);
+  if (t.escaped) v.exit = investigatorCard(room, t, p);
+  return v;
+}
+const cardText = (c) => ({ b64: c.cipher, bits: c.bits, morse: c.morse, caesar: c.cipher, stego: `${c.regionName}＋${c.channelName}` }[c.kind]);
+function investigatorCard(room, t, p) {
+  const rows = [1, 2, 3, 4].map((L) => {
+    const lv = t.levels[L]; if (!lv) return { L, name: LEVELS[L - 1].name, done: false };
+    const no = lv.alloc.pids.indexOf(p.id) + 1;
+    const pz = P(lv, L);
+    return { L, name: LEVELS[L - 1].name, done: lv.open, no, mine: no ? pz.zones.map((z) => ({ cipher: cardText(z.slots[no - 1].card), answer: z.slots[no - 1].answer })) : [],
+      basis: lv.basis[p.id]?.ok ? (lv.basis[p.id].teacher ? '口頭說明' : '說出依據') : '—' };
+  });
+  return { team: t.name, nickname: p.nickname, no: numberOf(t, p.id), rows, questions: EXIT.questions, done: !!p.exit?.done };
+}
+function projectorView(room, om) {
+  const v = publicBase(room);
+  v.playerCount = Object.keys(room.players).length;
+  v.teams = room.teams.filter((t) => t.members.length).map((t) => {
+    const lv = t.levels[t.level];
+    const c = lv?.alloc ? conditions(lv, t.level) : null;
+    return { name: t.name, level: t.level, escaped: t.escaped, size: t.members.length, slots: c ? `${c.slots.done}/${c.slots.total}` : '—', cards: c ? `${c.mini.done}/${c.mini.total}` : '—', open: !!lv?.open, doors: [1, 2, 3, 4].map((L) => !!t.levels[L]?.open) };
+  });
+  v.classHint = room.stage >= 1 && room.stage <= 4 ? LEVELS[room.stage - 1].hints.slice(0, room.classHint[room.stage] || 0) : [];
+  return v;
+}
+function hostView(room, om) {
+  const v = projectorView(room, om);
+  v.settings = room.settings;
+  v.onlineCount = Object.values(room.players).filter((p) => om.get(p.id)).length;
+  v.timer = { stageStart: room.stageStart, classStart: room.classStart, extra: room.extra[room.stage] || 0 };
+  const L = room.stage;
+  v.script = L >= 1 && L <= 4 ? (({ teacherOpen, terms, demo, hints, errors, principle, myths, minigameName, lookFor }) => ({ teacherOpen, terms, demo, hints, errors, principle, myths, minigameName, lookFor }))(LEVELS[L - 1]) : L === 0 ? { teacherOpen: INTRO.map((x) => `${x.who}：${x.say}`) } : { teacherOpen: EXIT.scene.map((x) => x.say), exit: EXIT };
+  v.classHintLevel = room.classHint[L] || 0;
+  v.hostTeams = room.teams.map((t) => {
+    const lv = t.levels[t.level]?.alloc ? t.levels[t.level] : null;
+    const tl = t.level;
+    const alloc = lv ? P(lv, tl).zones.map((z) => ({ key: z.key, title: z.title, show: z.show, slots: z.slots.map((s, i) => {
+      const pid = lv.alloc.pids[i]; const cur = lv.board[z.key].slots[i];
+      return { no: i + 1, pid: pid || null, n: pid ? room.players[pid]?.nickname : '（代領）', holders: (lv.holders[i + 1] || []).map((x) => room.players[x]?.nickname), card: s.card, answer: s.answer, mini: lv.mini[i + 1] || null,
+        board: cur ? { v: cur.v, by: room.players[cur.by]?.nickname || '教師', status: slotStatus(lv, tl, z.key, i) } : null };
+    }), band: band(lv, tl, z.key), solved: lv.board[z.key].solved, active: zoneActive(lv, tl, z.key) })) : null;
+    return { id: t.id, name: t.name, level: tl, escaped: t.escaped, started: !!lv, open: !!lv?.open, assisted: !!lv?.assisted,
+      cond: lv ? conditions(lv, tl) : null, alloc, publish: lv?.publish || null,
+      members: t.members.map((pid) => { const q = room.players[pid]; return { id: pid, n: q.nickname, no: numberOf(t, pid), online: !!om.get(pid), active: q.active !== false, basis: lv?.basis[pid] || null, hint: lv?.hints[pid] || 0, steps: lv?.steps[pid] || {}, waiting: !!lv && !lv.alloc.pids.includes(pid) }; }),
+      nextOrder: [...t.order, ...t.members.filter((x) => !t.order.includes(x))].filter((pid) => room.players[pid]?.active !== false).map((pid, i) => ({ no: i + 1, n: room.players[pid].nickname })),
+      log: t.log.slice(-12) };
+  });
+  v.unassigned = Object.values(room.players).filter((p) => !p.teamId).map((p) => ({ id: p.id, n: p.nickname }));
+  return v;
+}
+
+// ───────── 教師報告 ─────────
+const STEP_NAMES = {
+  1: [['decoded', 'Base64 解碼'], ['slot', '放上黑板'], ['basis', '說出依據']],
+  2: [['lamps', '點亮燈板'], ['sum', '位值加總'], ['ascii', 'ASCII 查表'], ['slot', '放上黑板'], ['basis', '說出依據']],
+  3: [['morseDecoded', '摩斯解讀'], ['wheel', '凱薩位移推理'], ['caesarDecoded', '凱薩解密'], ['slot', '放上黑板'], ['basis', '說出依據']],
+  4: [['channels', '切換通道'], ['found', '找到藏字'], ['slot', '放上黑板'], ['basis', '說出依據']]
+};
+function report(room) {
+  const anon = room.settings.anonymous;
+  const ids = Object.keys(room.players);
+  const label = (pid) => (anon ? `學生 ${ids.indexOf(pid) + 1}` : room.players[pid].nickname);
+  const students = [];
+  for (const t of room.teams) for (const pid of t.members) {
+    const p = room.players[pid];
+    const levels = [1, 2, 3, 4].map((L) => {
+      const lv = t.levels[L]; if (!lv?.alloc) return { L, reached: false };
+      const no = lv.alloc.pids.indexOf(pid) + 1; if (!no) return { L, reached: true, noCard: true };
+      const st = lv.steps[pid] || {}; const zk = Object.keys(lv.board);
+      const slotOk = zk.every((z) => lv.board[z].slots.some((s, i) => s && s.no === no && slotStatus(lv, L, z, i) === 'ok'));
+      const B = lv.basis[pid];
+      const steps = STEP_NAMES[L].map(([k, name]) => ({ k, name, ok: k === 'slot' ? slotOk : k === 'basis' ? !!B?.ok : k === 'channels' ? (st.channels || []).length > 0 : !!st[k] }));
+      const followUp = slotOk && (!B?.ok || !B.firstTry || B.teacher);
+      return { L, reached: true, no, mini: lv.mini[no] || null, submits: lv.submits[no] || 0, hint: lv.hints[pid] || 0, steps, basis: B ? { ok: !!B.ok, tries: B.tries, teacher: !!B.teacher, firstTry: !!B.firstTry } : null, followUp, opened: lv.open, assisted: lv.assisted };
+    });
+    students.push({ id: pid, name: label(pid), team: t.name, levels, exit: p.exit && !p.exit.anonymous ? { q1: p.exit.q1, q2: p.exit.q2, q3: p.exit.q3, via: p.exit.via } : p.exit ? { anonymous: true } : null });
+  }
+  const teams = room.teams.filter((t) => t.members.length).map((t) => {
+    const stuck = (() => {
+      if (t.escaped) return null;
+      const lv = t.levels[t.level]; if (!lv?.alloc) return `第 ${t.level} 關尚未開始`;
+      const c = conditions(lv, t.level);
+      if (c.mini.done < c.mini.total) return `第 ${t.level} 關：小遊戲／領卡（${c.mini.done}/${c.mini.total}）`;
+      if (c.slots.done < c.slots.total) return `第 ${t.level} 關：黑板（${c.slots.done}/${c.slots.total} 格正確）`;
+      if (c.basis.done < c.basis.total) return `第 ${t.level} 關：說出依據（${c.basis.done}/${c.basis.total}）`;
+      if (!c.publish) return '第 4 關：發布檢查';
+      return `第 ${t.level} 關：等待帶隊`;
+    })();
+    return { name: t.name, size: t.members.length, escaped: t.escaped, level: t.level, stuck,
+      levels: [1, 2, 3, 4].map((L) => { const lv = t.levels[L]; return { L, opened: !!lv?.open, assisted: !!lv?.assisted, mins: lv?.openedAt && lv.alloc ? Math.max(1, Math.round((lv.openedAt - lv.alloc.at) / 60000)) : null, blamed: lv?.publish?.blamed || 0 }; }) };
+  });
+  // 各關中間步驟通過率
+  const stepRates = [1, 2, 3, 4].map((L) => ({ L, name: LEVELS[L - 1].name, steps: STEP_NAMES[L].map(([k, name]) => {
+    const rows = students.map((s) => s.levels[L - 1]).filter((x) => x.reached && !x.noCard);
+    return { name, n: rows.length, ok: rows.filter((r) => r.steps.find((st) => st.k === k)?.ok).length };
+  }), modes: (() => { const m = {}; for (const s of students) { const mm = s.levels[L - 1].mini?.mode; if (mm) m[mm] = (m[mm] || 0) + 1; } return m; })(),
+    followUp: students.filter((s) => s.levels[L - 1].followUp).length }));
+  return { code: room.code, generatedAt: now(), anonymous: anon, playerCount: ids.length, teams, students, stepRates,
+    anonFeedback: room.anonFeedback, questions: EXIT.questions, levels: LEVELS.map((l) => ({ n: l.n, name: l.name, title: l.title })) };
+}
+
+module.exports = { GameError, newRoom, newPlayer, sanitizeNick, sanitizeAvatar, hostAction, playerAction, playerView, projectorView, hostView, report, teamOf, ensureLevel, cardNos, miniDone, P, stageMeta, LEVELS };
